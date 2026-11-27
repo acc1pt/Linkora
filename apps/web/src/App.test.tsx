@@ -582,3 +582,78 @@ describe('分类打开全部书签', () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining('已打开 1/101'));
   });
 });
+
+describe('删除书签', () => {
+  const second: Bookmark = { ...book, id: 'book-2', title: '另一书签', url: 'https://example.test/two' };
+  const listRequests = () => vi.mocked(fetch).mock.calls.map(([input]) => new URL(input as string, 'http://localhost'))
+    .filter(url => url.pathname === '/api/v1/bookmarks');
+  const deleteRequests = () => vi.mocked(fetch).mock.calls.filter(([input, init]) => init?.method === 'DELETE' && String(input).startsWith('/api/v1/bookmarks/'));
+  const expectFilteredList = async () => {
+    await screen.findByRole('heading', { name: '全部书签' });
+    expect(screen.getByRole('textbox', { name: '搜索书签' })).toHaveValue('测试');
+    expect(screen.getByRole('combobox', { name: '排序' })).toHaveValue('title');
+    expect(listRequests().at(-1)!.searchParams.get('keyword')).toBe('测试');
+    expect(listRequests().at(-1)!.searchParams.get('sort')).toBe('title');
+  };
+
+  beforeEach(() => {
+    authenticated = true; books = [book, second];
+    const previous = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const path = String(input), id = path.split('/').pop();
+      if (init?.method === 'DELETE' && path.startsWith('/api/v1/bookmarks/')) { books = books.filter(item => item.id !== id); return Promise.resolve(Response.json({})); }
+      if (init?.method === 'GET' && /^\/api\/v1\/bookmarks\/[^/]+$/.test(path) && !books.some(item => item.id === id)) return Promise.resolve(Response.json({ message: '书签不存在' }, { status: 404 }));
+      return previous(input, init);
+    });
+  });
+
+  it.each(['紧凑列表', '紧凑卡片'])('%s 行内删除后原地移除并保留筛选，取消确认不发送请求', async view => {
+    const success = vi.spyOn(toast, 'success');
+    renderApp('/bookmarks?keyword=测试&sort=title&pageSize=20');
+    await userEvent.click(await screen.findByRole('button', { name: view }));
+    await userEvent.click(await screen.findByRole('button', { name: '删除 测试书签' }));
+    await userEvent.click(await screen.findByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '确认永久删除' })).not.toBeInTheDocument());
+    expect(deleteRequests()).toHaveLength(0);
+    expect(screen.getByRole('link', { name: '测试书签' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '删除 测试书签' }));
+    await userEvent.click(await screen.findByRole('button', { name: '确认永久删除' }));
+    expect(deleteRequests()).toEqual([['/api/v1/bookmarks/book-1', expect.objectContaining({ method: 'DELETE' })]]);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '删除 测试书签' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('link', { name: '测试书签' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '另一书签' })).toBeInTheDocument();
+    expect(success).toHaveBeenCalledWith('书签已删除');
+    await expectFilteredList();
+  });
+
+  it.each(['删除', '取消', '返回书签库'])('编辑页%s后回到来源筛选页', async action => {
+    renderApp('/bookmarks?keyword=测试&sort=title');
+    await userEvent.click(await screen.findByRole('link', { name: '编辑 测试书签' }));
+    await screen.findByRole('button', { name: '保存修改' });
+    if (action === '删除') {
+      await userEvent.click(screen.getByRole('button', { name: '删除' }));
+      await userEvent.click(await screen.findByRole('button', { name: '确认永久删除' }));
+    } else await userEvent.click(screen.getByRole('button', { name: action }));
+    await expectFilteredList();
+    expect(deleteRequests()).toHaveLength(action === '删除' ? 1 : 0);
+    expect(books.map(item => item.id)).toEqual(action === '删除' ? ['book-2'] : ['book-1', 'book-2']);
+  });
+
+  it('编辑页保存后仍记住来源筛选页', async () => {
+    renderApp('/bookmarks?keyword=测试&sort=title');
+    await userEvent.click(await screen.findByRole('link', { name: '编辑 测试书签' }));
+    await userEvent.click(await screen.findByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input, init]) => init?.method === 'PATCH' && String(input) === `/api/v1/bookmarks/${book.id}`)).toBe(true));
+    await userEvent.click(screen.getByRole('button', { name: '返回书签库' }));
+    await expectFilteredList();
+  });
+
+  it('删掉末页最后一条后回到上一页', async () => {
+    books = Array.from({ length: 21 }, (_, i) => ({ ...book, id: `book-${i}`, title: `书签 ${i}`, url: `https://example.test/${i}` }));
+    renderApp('/bookmarks?pageSize=20&page=2');
+    await userEvent.click(await screen.findByRole('button', { name: '删除 书签 20' }));
+    await userEvent.click(await screen.findByRole('button', { name: '确认永久删除' }));
+    await screen.findByText('共 20 条 · 第 1 / 1 页');
+    expect(listRequests().at(-1)!.searchParams.get('page')).toBe('1');
+  });
+});

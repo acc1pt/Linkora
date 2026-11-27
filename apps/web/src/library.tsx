@@ -28,6 +28,7 @@ export function LibraryPage() {
   const [settingValue, setSettingValue] = useState('true');
   const [busy, setBusy] = useState(false);
   const key = app.scope + ':' + params.toString();
+  const from = '/bookmarks' + (params.toString() ? '?' + params.toString() : '');
   const selected = selectedState.key === key ? selectedState.ids : [];
   const selectionEnabled = app.identity.authenticated && multiSelectMode;
   const select = (ids: string[]) => setSelectedState({ key, ids });
@@ -76,6 +77,11 @@ export function LibraryPage() {
     setMultiSelectMode(false);
     setSelectedState({ key: '', ids: [] });
   }, [app.scope]);
+  useEffect(() => {
+    const data = query.data;
+    if (!data || data.items.length || !data.total || data.page <= 1) return;
+    const next = new URLSearchParams(params); next.set('page', String(Math.min(data.page - 1, Math.ceil(data.total / data.pageSize)))); setParams(next);
+  }, [query.data, params, setParams]);
   const toggleMultiSelect = () => {
     if (multiSelectMode) select([]);
     setMultiSelectMode(!multiSelectMode);
@@ -83,6 +89,13 @@ export function LibraryPage() {
   const toggleStar = async (book: Bookmark) => {
     try { await app.call(`/bookmarks/${book.id}`, { method: 'PATCH', body: { isFavorite: !book.isFavorite } }); await app.refresh(); }
     catch (error) { if (!(error instanceof StaleSessionError)) toast.error(errorMessage(error)); }
+  };
+  const removeOne = async (book: Bookmark) => {
+    if (!await app.confirm({ title: `删除「${book.title}」？`, description: '删除后无法恢复。', label: '确认永久删除', danger: true })) return;
+    try {
+      await app.call(`/bookmarks/${book.id}`, { method: 'DELETE' });
+      select(selected.filter(id => id !== book.id)); await app.refresh(); toast.success('书签已删除');
+    } catch (error) { if (!(error instanceof StaleSessionError)) toast.error(errorMessage(error)); }
   };
   const submitBatch = async () => {
     if (!operation || !selected.length) return;
@@ -111,7 +124,8 @@ export function LibraryPage() {
   };
   const rowActions = (book: Bookmark) => <span className="row-actions">{app.identity.authenticated ? <>
     <button title={book.isFavorite ? '取消星标' : '添加星标'} aria-label={`${book.isFavorite ? '取消星标' : '添加星标'} ${book.title}`} className={book.isFavorite ? 'starred' : ''} onClick={() => void toggleStar(book)}><Icon name="star" /></button>
-    <Link className="row-edit" to={`/bookmarks/${book.id}/edit`} title="编辑" aria-label={`编辑 ${book.title}`}><Icon name="more" /></Link>
+    <Link className="row-edit" to={`/bookmarks/${book.id}/edit`} state={{ from }} title="编辑" aria-label={`编辑 ${book.title}`}><Icon name="more" /></Link>
+    <button className="row-delete" title="删除" aria-label={`删除 ${book.title}`} onClick={() => void removeOne(book)}><Icon name="trash" /></button>
   </> : <button title="登录后编辑" onClick={app.openLogin}><Icon name="lock" /></button>}</span>;
 
   return <main className="page"><div className="page-head"><div><h1>{title}</h1><div className="subline">共 {query.data?.total ?? '—'} 条书签 · {app.identity.authenticated ? '普通与私密收藏，统一整理' : '访客浏览公开内容，登录后查看全部'}</div>{category && <div className="folder-path"><Icon name="folder" /><b>{category.path}</b></div>}</div>
