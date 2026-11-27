@@ -295,7 +295,9 @@ test('旧图标在过期刷新期间立即返回，刷新失败保留旧文件�
   assert.equal((await restarted.getForBookmark(`${origin}/another-page`))?.bytes.equals(png), true);
   await until(() => refresh.calls.length === 2);
   const metadataPath = join(directory, createHash('sha256').update(origin).digest('hex'), 'metadata.json');
-  const metadata = JSON.parse(await readFile(metadataPath, 'utf8')) as { contentHash: string; nextCheckAt: number };
+  const published = async () => { try { return JSON.parse(await readFile(metadataPath, 'utf8')) as { contentHash: string; nextCheckAt: number }; } catch { return null; } };
+  await until(async () => (await published())?.nextCheckAt === now + ICON_FAILURE_TTL_MS);
+  const metadata = (await published())!;
   assert.equal(metadata.contentHash, createHash('sha256').update(png).digest('hex'));
   assert.equal(metadata.nextCheckAt, now + ICON_FAILURE_TTL_MS);
   const beforeRetry = refresh.calls.length;
