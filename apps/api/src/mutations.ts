@@ -1,9 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { Category } from '@prisma/client';
+import { Prisma, type Category } from '@prisma/client';
 import { Database, Transaction } from './database';
 import { Catalog } from './catalog';
 import { IconUploads, type UploadReference } from './icon-uploads';
-import { BatchDto, BookmarkDto, BookmarkPatchDto, CategoryDto, CategoryPatchDto, CategoryReorderDto, ConfirmationDto, normalizeTags } from './dto';
+import { BatchDto, BookmarkDto, BookmarkPatchDto, BookmarkReorderDto, CategoryDto, CategoryPatchDto, CategoryReorderDto, ConfirmationDto, normalizeTags } from './dto';
 
 type BookState = { id: string; title: string; categoryId: string | null; isPrivate: boolean };
 type Change = { kind: 'category'; id: string; data: CategoryPatchDto }
@@ -176,7 +176,9 @@ export class ContentMutations {
         const { _max } = await tx.category.aggregate({ where: { ownerId, parentId: dto.parentId }, _max: { sortOrder: true } });
         data.sortOrder = (_max.sortOrder ?? -1) + 1;
       }
-      return tx.category.update({ where: { ownerId_id: { ownerId, id } }, data });
+      const updated = await tx.category.update({ where: { ownerId_id: { ownerId, id } }, data });
+      if (updated.parentId !== category.parentId) await this.pruneBookmarkViewOrders(tx, ownerId);
+      return updated;
     });
   }
 
@@ -204,10 +206,77 @@ export class ContentMutations {
     if (links.length) await tx.bookmarkTag.createMany({ data: links, skipDuplicates: true });
   }
 
+  private async nextBookmarkOrder(tx: Transaction, ownerId: string, categoryId: string | null) {
+    const { _max } = await tx.bookmark.aggregate({ where: { ownerId, categoryId }, _max: { sortOrder: true } });
+    return (_max.sortOrder ?? -1) + 1;
+  }
+
+  // Keep stored positions only while the bookmark is a member of that page.
+  private async pruneBookmarkViewOrders(tx: Transaction, ownerId: string, ids?: string[]) {
+    await tx.$executeRaw(Prisma.sql`
+      ${this.catalog.scopes({ ownerId, includePrivate: true })}
+      DELETE FROM bookmark_view_orders o USING bookmark_scope b, category_scope c
+      WHERE o.owner_id = ${ownerId}::uuid AND o.bookmark_id = b.id AND o.view_category_id = c.id
+        ${ids ? Prisma.sql`AND b.id = ANY(${ids}::uuid[])` : Prisma.empty}
+        AND c.id IS DISTINCT FROM b.category_id
+        AND NOT (c.parent_id IS NULL AND c.id = ANY(b.category_ids))
+    `);
+  }
+
+  reorderBookmark(ownerId: string, id: string, dto: BookmarkReorderDto) {
+    return this.db.write(ownerId, async (tx, revision) => {
+      if (dto.expectedRevision !== revision) {
+        throw new ConflictException({ code: 'BOOKMARK_ORDER_CHANGED', message: '书签内容已变化，请根据刷新后的列表重试' });
+      }
+      if (id === dto.targetId) throw new BadRequestException('不能将书签移到自身旁边');
+      const pair = await tx.bookmark.findMany({
+        where: { ownerId, id: { in: [id, dto.targetId] } }, select: { id: true, categoryId: true },
+      });
+      const source = pair.find(book => book.id === id);
+      const target = pair.find(book => book.id === dto.targetId);
+      if (!source || !target) throw new NotFoundException('书签不存在');
+      if (!dto.categoryId && source.categoryId !== target.categoryId) throw new BadRequestException('只能调整同一分类内的书签');
+      const categoryId = dto.categoryId ?? source.categoryId;
+      let siblings: { id: string; position: number | null }[];
+      if (categoryId) {
+        const category = await tx.category.findUnique({ where: { ownerId_id: { ownerId, id: categoryId } }, select: { parentId: true } });
+        if (!category) throw new NotFoundException('分类不存在');
+        siblings = await this.catalog.bookmarkOrder(tx, ownerId, categoryId, category.parentId === null);
+      } else {
+        const unclassified = await tx.bookmark.findMany({ where: { ownerId, categoryId: null },
+          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }], select: { id: true, sortOrder: true } });
+        siblings = unclassified.map(book => ({ id: book.id, position: book.sortOrder }));
+      }
+      if (!siblings.some(book => book.id === id) || !siblings.some(book => book.id === dto.targetId)) {
+        throw new BadRequestException('只能调整当前分类页面的书签');
+      }
+      const [moving] = siblings.splice(siblings.findIndex(book => book.id === id), 1);
+      const targetIndex = siblings.findIndex(book => book.id === dto.targetId);
+      siblings.splice(targetIndex + (dto.position === 'after' ? 1 : 0), 0, moving);
+      const changes = siblings.flatMap((book, position) => book.position === position ? [] : [{ id: book.id, position }]);
+      if (changes.length && categoryId) {
+        await tx.$executeRaw(Prisma.sql`
+          INSERT INTO bookmark_view_orders (owner_id, view_category_id, bookmark_id, position)
+          SELECT ${ownerId}::uuid, ${categoryId}::uuid, changed.id, changed.position
+          FROM jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS changed(id uuid, position integer)
+          ON CONFLICT (view_category_id, bookmark_id) DO UPDATE SET position = EXCLUDED.position
+        `);
+      } else if (changes.length) {
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE bookmarks AS b SET sort_order = changed.position
+          FROM jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS changed(id uuid, position integer)
+          WHERE b.id = changed.id AND b.owner_id = ${ownerId}::uuid
+        `);
+      }
+      return { revision: revision + 1 };
+    });
+  }
+
   createBookmark(ownerId: string, dto: BookmarkDto) {
     return this.db.write(ownerId, async tx => {
       if (dto.categoryId && !await tx.category.findUnique({ where: { ownerId_id: { ownerId, id: dto.categoryId } } })) throw new NotFoundException('分类不存在');
-      const book = await tx.bookmark.create({ data: { ownerId, ...defined(dto, BOOK_FIELDS) } });
+      const sortOrder = await this.nextBookmarkOrder(tx, ownerId, dto.categoryId ?? null);
+      const book = await tx.bookmark.create({ data: { ownerId, ...defined(dto, BOOK_FIELDS), sortOrder } });
       if (dto.tags?.length) await this.setTags(tx, ownerId, [book.id], dto.tags);
       return this.catalog.book(tx, { ownerId, includePrivate: true }, book.id);
     });
@@ -216,7 +285,14 @@ export class ContentMutations {
   updateBookmark(ownerId: string, id: string, dto: BookmarkPatchDto) {
     return this.db.write(ownerId, async (tx, revision) => {
       this.confirm(await this.impact(tx, ownerId, revision, { kind: 'bookmark', id, data: dto }), dto);
-      await tx.bookmark.update({ where: { ownerId_id: { ownerId, id } }, data: defined(dto, BOOK_FIELDS) });
+      const where = { ownerId_id: { ownerId, id } };
+      const data: Prisma.BookmarkUncheckedUpdateInput = defined(dto, BOOK_FIELDS);
+      if (dto.categoryId !== undefined) {
+        const book = await tx.bookmark.findUniqueOrThrow({ where, select: { categoryId: true } });
+        if (book.categoryId !== dto.categoryId) data.sortOrder = await this.nextBookmarkOrder(tx, ownerId, dto.categoryId);
+      }
+      await tx.bookmark.update({ where, data });
+      if (data.sortOrder !== undefined) await this.pruneBookmarkViewOrders(tx, ownerId, [id]);
       if (dto.tags !== undefined) await this.setTags(tx, ownerId, [id], dto.tags);
       return this.catalog.book(tx, { ownerId, includePrivate: true }, id);
     });
@@ -241,7 +317,21 @@ export class ContentMutations {
       this.confirm(impact, dto, true);
       const where = { ownerId, id: { in: dto.bookmarkIds } };
       switch (dto.operation) {
-        case 'MOVE_CATEGORY': await tx.bookmark.updateMany({ where, data: { categoryId: dto.payload.categoryId } }); break;
+        case 'MOVE_CATEGORY': {
+          const categoryId = dto.payload.categoryId!; // The impact check requires an explicit destination.
+          const selected = await tx.bookmark.findMany({
+            where, select: { id: true, categoryId: true },
+            orderBy: [{ categoryId: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }],
+          });
+          const moving = selected.filter(book => book.categoryId !== categoryId);
+          if (!moving.length) break;
+          const start = await this.nextBookmarkOrder(tx, ownerId, categoryId);
+          for (const [index, book] of moving.entries()) {
+            await tx.bookmark.update({ where: { ownerId_id: { ownerId, id: book.id } }, data: { categoryId, sortOrder: start + index } });
+          }
+          await this.pruneBookmarkViewOrders(tx, ownerId, moving.map(book => book.id));
+          break;
+        }
         case 'SET_PRIVACY': await tx.bookmark.updateMany({ where, data: { isPrivate: dto.payload.value } }); break;
         case 'SET_FAVORITE': await tx.bookmark.updateMany({ where, data: { isFavorite: dto.payload.value } }); break;
         case 'ADD_TAGS': case 'REMOVE_TAGS': case 'REPLACE_TAGS': await this.setTags(tx, ownerId, dto.bookmarkIds, dto.payload.tags!, dto.operation); break;

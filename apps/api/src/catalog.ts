@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Transaction } from './database';
 import type { Viewer } from './auth';
@@ -24,9 +24,17 @@ const BOOKMARK_FIELDS = Prisma.sql`
     JOIN tags t ON t.id = bt.tag_id AND t.owner_id = bt.owner_id WHERE bt.bookmark_id = b.id), ARRAY[]::text[]) AS tags`;
 
 const SORT = {
+  custom: Prisma.sql`b.sort_order ASC, b.id ASC`,
   newest: Prisma.sql`b.created_at DESC, b.id ASC`, oldest: Prisma.sql`b.created_at ASC, b.id ASC`,
   title: Prisma.sql`b.title ASC, b.id ASC`, frequent: Prisma.sql`b.visit_count DESC, b.created_at DESC, b.id ASC`,
 };
+
+function manualBookmarkOrder(categoryId: string, includeDescendants: boolean) {
+  return {
+    join: Prisma.sql`LEFT JOIN bookmark_view_orders o ON o.owner_id = b.owner_id AND o.bookmark_id = b.id AND o.view_category_id = ${categoryId}::uuid`,
+    by: Prisma.sql`o.position ASC NULLS LAST, ${includeDescendants ? Prisma.sql`b.category_order,` : Prisma.empty} ${SORT.custom}`,
+  };
+}
 
 @Injectable()
 export class Catalog {
@@ -35,7 +43,7 @@ export class Catalog {
     return { ownerId: owner?.id || null, includePrivate: !!owner && viewer.ownerId === owner.id };
   }
 
-  scopes(scope: Scope): Prisma.Sql {
+  scopes(scope: Scope, orderByCategoryTree = false): Prisma.Sql {
     return Prisma.sql`WITH RECURSIVE category_scope AS (
       SELECT c.*, c.is_private AS effective_private, false AS inherited_private,
         c.name::text AS category_path, ARRAY[c.id] AS category_ids
@@ -44,11 +52,12 @@ export class Catalog {
       SELECT c.*, c.is_private OR p.effective_private, p.effective_private,
         (p.category_path || ' / ' || c.name)::text, p.category_ids || c.id
       FROM categories c JOIN category_scope p ON c.parent_id = p.id AND c.owner_id = p.owner_id
-    ), bookmark_scope AS (
+    ) ${orderByCategoryTree ? Prisma.sql`SEARCH DEPTH FIRST BY sort_order, name, id SET tree_order` : Prisma.empty}, bookmark_scope AS (
       SELECT b.*, b.is_private OR COALESCE(c.effective_private, false) AS effective_private,
         COALESCE(c.effective_private, false) AS inherited_private,
         COALESCE(c.category_path, '未分类') AS category_path,
         COALESCE(c.category_ids, ARRAY[]::uuid[]) AS category_ids
+        ${orderByCategoryTree ? Prisma.sql`, c.tree_order AS category_order` : Prisma.empty}
       FROM bookmarks b LEFT JOIN category_scope c ON b.category_id = c.id AND b.owner_id = c.owner_id
       WHERE b.owner_id = ${scope.ownerId}::uuid
     )`;
@@ -78,9 +87,11 @@ export class Catalog {
   }
 
   async list(tx: Transaction, scope: Scope, query: BookmarkQueryDto) {
+    if (query.sort === 'custom' && !query.categoryId) throw new BadRequestException('手动排序需要指定分类');
     if (query.categoryId) await this.assertCategory(tx, scope, query.categoryId);
     const conditions: Prisma.Sql[] = [Prisma.sql`(${scope.includePrivate} OR NOT b.effective_private)`];
-    if (query.categoryId) conditions.push(query.includeDescendants
+    const includeDescendants = query.includeDescendants ?? query.sort !== 'custom';
+    if (query.categoryId) conditions.push(includeDescendants
       ? Prisma.sql`${query.categoryId}::uuid = ANY(b.category_ids)`
       : Prisma.sql`b.category_id = ${query.categoryId}::uuid`);
     if (query.keyword) {
@@ -94,10 +105,24 @@ export class Catalog {
     if (query.privacy !== 'all') conditions.push(Prisma.sql`b.effective_private = ${query.privacy === 'private'}`);
     const where = Prisma.join(conditions, ' AND ');
     const [count] = await tx.$queryRaw<{ total: number }[]>(Prisma.sql`${this.scopes(scope)} SELECT COUNT(*)::int AS total FROM bookmark_scope b WHERE ${where}`);
-    const items = await tx.$queryRaw<BookmarkView[]>(Prisma.sql`${this.scopes(scope)} SELECT ${BOOKMARK_FIELDS}
-      FROM bookmark_scope b WHERE ${where} ORDER BY ${SORT[query.sort]}
+    const orderByCategoryTree = query.sort === 'custom' && includeDescendants;
+    const manual = query.sort === 'custom' && query.categoryId ? manualBookmarkOrder(query.categoryId, includeDescendants) : undefined;
+    const items = await tx.$queryRaw<BookmarkView[]>(Prisma.sql`${this.scopes(scope, orderByCategoryTree)} SELECT ${BOOKMARK_FIELDS}
+      FROM bookmark_scope b ${manual?.join ?? Prisma.empty} WHERE ${where} ORDER BY ${manual?.by ?? SORT[query.sort]}
       LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}`);
-    return { items, total: count.total, page: query.page, pageSize: query.pageSize };
+    const page = { items, total: count.total, page: query.page, pageSize: query.pageSize };
+    if (query.sort !== 'custom' || !scope.includePrivate || !scope.ownerId) return page;
+    const owner = await tx.user.findUniqueOrThrow({ where: { id: scope.ownerId }, select: { contentRevision: true } });
+    return { ...page, revision: owner.contentRevision };
+  }
+
+  async bookmarkOrder(tx: Transaction, ownerId: string, categoryId: string, includeDescendants: boolean) {
+    const manual = manualBookmarkOrder(categoryId, includeDescendants);
+    const inView = includeDescendants ? Prisma.sql`${categoryId}::uuid = ANY(b.category_ids)` : Prisma.sql`b.category_id = ${categoryId}::uuid`;
+    return tx.$queryRaw<{ id: string; position: number | null }[]>(Prisma.sql`
+      ${this.scopes({ ownerId, includePrivate: true }, includeDescendants)}
+      SELECT b.id, o.position FROM bookmark_scope b ${manual.join} WHERE ${inView} ORDER BY ${manual.by}
+    `);
   }
 
   async books(tx: Transaction, scope: Scope, ids: string[]) {

@@ -1,5 +1,5 @@
 -- Linkora 全量初始化 SQL（PostgreSQL 16+）
--- 最新迁移：202611020003_display_preferences
+-- 最新迁移：202612010002_bookmark_view_order
 -- 仅用于空数据库；包含当前全部业务表、枚举、索引及约束。
 -- 不插入账号或演示数据；Prisma 迁移登记步骤见本目录 README.md。
 
@@ -53,6 +53,7 @@ CREATE TABLE "bookmarks" (
     "notes" TEXT NOT NULL DEFAULT '',
     "is_private" BOOLEAN NOT NULL DEFAULT false,
     "is_favorite" BOOLEAN NOT NULL DEFAULT false,
+    "sort_order" INTEGER NOT NULL DEFAULT 0,
     "visit_count" INTEGER NOT NULL DEFAULT 0,
     "last_visited_at" TIMESTAMPTZ,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -112,6 +113,8 @@ CREATE UNIQUE INDEX "categories_owner_id_id_key" ON "categories"("owner_id", "id
 
 -- CreateIndex
 CREATE INDEX "bookmarks_owner_id_category_id_created_at_idx" ON "bookmarks"("owner_id", "category_id", "created_at");
+
+CREATE INDEX "bookmarks_owner_id_category_id_sort_order_id_idx" ON "bookmarks"("owner_id", "category_id", "sort_order", "id");
 
 -- CreateIndex
 CREATE INDEX "bookmarks_owner_id_is_favorite_idx" ON "bookmarks"("owner_id", "is_favorite");
@@ -183,5 +186,17 @@ CREATE TABLE bookmark_icons (
       AND dashboard_id IS NULL AND dashboard_commit IS NULL AND dashboard_format IS NULL AND upload_key IS NULL)
   )
 );
+
+CREATE TABLE "bookmark_view_orders" (
+    "owner_id" UUID NOT NULL,
+    "view_category_id" UUID NOT NULL,
+    "bookmark_id" UUID NOT NULL,
+    "position" INTEGER NOT NULL,
+    CONSTRAINT "bookmark_view_orders_pkey" PRIMARY KEY ("view_category_id", "bookmark_id"),
+    CONSTRAINT "bookmark_view_orders_owner_id_view_category_id_fkey" FOREIGN KEY ("owner_id", "view_category_id") REFERENCES "categories"("owner_id", "id") ON DELETE CASCADE ON UPDATE NO ACTION,
+    CONSTRAINT "bookmark_view_orders_owner_id_bookmark_id_fkey" FOREIGN KEY ("owner_id", "bookmark_id") REFERENCES "bookmarks"("owner_id", "id") ON DELETE CASCADE ON UPDATE NO ACTION
+);
+
+CREATE INDEX "bookmark_view_orders_owner_id_bookmark_id_idx" ON "bookmark_view_orders"("owner_id", "bookmark_id");
 
 COMMIT;

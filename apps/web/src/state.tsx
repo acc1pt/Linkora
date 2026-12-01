@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api, ApiError, resetRequests, StaleSessionError, type RequestOptions } from './api';
 import { defaults, flattenCategories, normalizePreferences, type AddressMode, type Category, type Home, type Identity, type Impact, type Preferences, type IconRefreshJob } from './types';
@@ -30,6 +30,7 @@ function useAppState() {
   };
   const client = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const previousScope = useRef<string | null>(null);
   const identityQuery = useQuery({ queryKey: ['identity'], staleTime: 0, retry: false, queryFn: async ({ signal }) => {
     const next = await api<Identity>('/auth/me', { signal });
@@ -148,7 +149,12 @@ function useAppState() {
     setDialog({ kind: 'category', category, parentId });
   };
   const openManager = () => identity.authenticated ? setDialog({ kind: 'manager' }) : openLogin();
-  const addBookmark = () => identity.authenticated ? navigate('/bookmarks/new') : openLogin();
+  const addBookmark = () => {
+    if (!identity.authenticated) return openLogin();
+    const defaultCategoryId = matchPath('/bookmarks', location.pathname)
+      ? new URLSearchParams(location.search).get('categoryId') : null;
+    navigate('/bookmarks/new', { state: { defaultCategoryId } });
+  };
   const saveWithPreview = async <T,>(resource: 'categories' | 'bookmarks', id: string, payload: unknown) => {
     const impact = await call<Impact>(`/${resource}/${id}/preview`, { method: 'POST', body: payload });
     if ((impact.becomingPublicBookmarks || impact.becomingPublicCategories) && !await confirm({ title: '确认公开这些内容？',

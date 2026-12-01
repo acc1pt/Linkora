@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { AppProvider } from './state';
+import { moveItem } from './ordering';
 import { defaults, type Bookmark, type Category, type BookmarkIconConfig, type Preferences } from './types';
 
 const book: Bookmark = { id: 'book-1', title: '测试书签', url: 'https://example.test/one', url2: null, description: '', notes: '',
@@ -18,6 +19,8 @@ let categories: Category[] = [];
 let books = [book];
 let iconConfig: BookmarkIconConfig;
 let refreshJobState = 'completed';
+let orderRevision = 11;
+let staleOrder = false;
 
 function renderApp(path = '/bookmarks') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -26,6 +29,7 @@ function renderApp(path = '/bookmarks') {
 
 beforeEach(() => {
   localStorage.clear(); authenticated = false; failPreferences = false; categories = []; books = [book];
+  orderRevision = 11; staleOrder = false;
   serverPreferences = { ...defaults, defaultView: 'list' };
   iconConfig = { source: 'auto', version: null, dashboardId: null, iconifyId: null, uploaded: false }; refreshJobState = 'completed';
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -40,6 +44,21 @@ beforeEach(() => {
     if (detail) {
       if (init?.method === 'PATCH') Object.assign(detail, JSON.parse(init.body as string));
       return Response.json(detail);
+    }
+    if (path.endsWith('/reorder') && init?.method === 'POST') {
+      const { targetId, position, expectedRevision } = JSON.parse(init.body as string);
+      if (staleOrder || expectedRevision !== orderRevision) return Response.json({ message: '书签内容已变化，请根据刷新后的列表重试' }, { status: 409 });
+      books = moveItem(books, path.split('/')[2], targetId, position);
+      return Response.json({ revision: ++orderRevision }, { status: 201 });
+    }
+    if (path === '/bookmarks' && url.searchParams.get('sort') === 'custom') {
+      const id = url.searchParams.get('categoryId');
+      const direct = books.filter(item => item.categoryId === id);
+      const parent = categories.find(category => category.id === id);
+      const descendants = url.searchParams.get('includeDescendants') === 'true' && parent
+        ? books.filter(item => item.categoryId !== id && item.categoryPath.startsWith(parent.path + ' / ')) : [];
+      const matches = [...direct, ...descendants];
+      return Response.json({ items: matches.slice((page - 1) * pageSize, page * pageSize), total: matches.length, page, pageSize, ...(authenticated && { revision: orderRevision }) });
     }
     if (path.endsWith('/preview')) return Response.json({ revision: 0, becomingPublicBookmarks: 0, becomingPublicCategories: 0 });
     if (path === '/bookmarks' && init?.method === 'POST') {
@@ -74,6 +93,110 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe('添加书签的默认分类', () => {
+  beforeEach(() => {
+    authenticated = true;
+    const parent: Category = { id: 'dev', name: '开发工具', parentId: null, path: '开发工具', sortOrder: 0, count: 0,
+      isPrivate: false, effectivePrivate: false, inheritedPrivate: false, children: [] };
+    parent.children = [{ ...parent, id: 'frontend', name: '前端开发', parentId: parent.id, path: '开发工具 / 前端开发' }];
+    categories = [parent];
+  });
+
+  it.each([
+    ['父分类', '/bookmarks?categoryId=dev', 'dev'],
+    ['子分类', '/bookmarks?categoryId=frontend&sort=custom', 'frontend'],
+    ['导航首页', '/home', ''],
+    ['全部书签', '/bookmarks', ''],
+    ['分类不存在', '/bookmarks?categoryId=missing', ''],
+  ])('%s打开表单时选中对应的默认值', async (_name, path, expected) => {
+    renderApp(path);
+    await userEvent.click(await screen.findByRole('button', { name: '添加书签' }));
+    expect(await screen.findByLabelText('所在分类')).toHaveValue(expected);
+  });
+
+  it.each([['保留默认值', undefined, 'frontend'], ['手动改为未分类', '', null]])('%s后按表单选择保存', async (_name, selection, expected) => {
+    renderApp('/bookmarks?categoryId=frontend');
+    await userEvent.click(await screen.findByRole('button', { name: '添加书签' }));
+    const category = await screen.findByLabelText('所在分类');
+    if (selection !== undefined) await userEvent.selectOptions(category, selection);
+    await userEvent.type(screen.getByLabelText(/书签名称/), '分类测试书签');
+    await userEvent.type(screen.getByLabelText(/网站地址/), 'https://example.test/category');
+    await userEvent.click(screen.getByRole('button', { name: '保存书签' }));
+    await screen.findByRole('heading', { name: '书签详情 / 编辑' });
+    const request = vi.mocked(fetch).mock.calls.find(([url, init]) => url === '/api/v1/bookmarks' && init?.method === 'POST');
+    expect(JSON.parse(request![1]!.body as string)).toMatchObject({ categoryId: expected });
+  });
+});
+
+describe('分类直属书签手动排序', () => {
+  const categoryId = 'order-category';
+  const url = '/bookmarks?categoryId=' + categoryId;
+  beforeEach(() => {
+    authenticated = true;
+    categories = [{ id: categoryId, name: '排序分类', parentId: null, path: '排序分类', sortOrder: 0, count: 2,
+      isPrivate: false, effectivePrivate: false, inheritedPrivate: false, children: [] }];
+    books = [{ ...book, categoryId, title: '书签甲' }, { ...book, categoryId, id: 'book-2', title: '书签乙' }];
+  });
+  it('顶级分类可混排分支内的书签，保存时传入当前页面', async () => {
+    const child = { ...categories[0], id: 'order-child', parentId: categoryId, path: '排序分类 / 子分类', name: '子分类', count: 1 };
+    categories[0].children = [child];
+    books.push({ ...book, id: 'book-child', categoryId: child.id, categoryPath: child.path, title: '子分类书签' });
+    const user = userEvent.setup();
+    renderApp(url);
+    await user.selectOptions(await screen.findByLabelText('排序'), 'custom');
+    const editOrder = await screen.findByRole('button', { name: '调整顺序' });
+    expect(screen.getByRole('link', { name: '子分类书签' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '上移 书签乙' })).not.toBeInTheDocument();
+    await user.click(editOrder);
+    const up = await screen.findByRole('button', { name: '上移 书签乙' });
+    expect(screen.getByRole('link', { name: '子分类书签' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '拖动 子分类书签' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下移 书签乙' })).toHaveAttribute('aria-disabled', 'false');
+    expect(screen.getByRole('button', { name: '上移 书签甲' })).toHaveAttribute('aria-disabled', 'true');
+    await user.click(up);
+    await waitFor(() => expect(screen.getByRole('button', { name: '上移 书签乙' })).toHaveAttribute('aria-disabled', 'true'));
+    const calls = vi.mocked(fetch).mock.calls;
+    await user.click(screen.getByRole('button', { name: '完成调整' }));
+    expect(screen.queryByRole('button', { name: '上移 书签乙' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '子分类书签' })).toBeInTheDocument();
+    expect(calls.some(([input]) => String(input).includes('sort=custom&includeDescendants=true'))).toBe(true);
+    expect(calls.find(([input]) => input === '/api/v1/bookmarks/book-2/reorder')?.[1]).toMatchObject({
+      method: 'POST', body: JSON.stringify({ categoryId, targetId: 'book-1', position: 'before', expectedRevision: 11 }),
+    });
+  });
+  it.each(['&keyword=书签', '&pageSize=1'])('搜索或分页时只显示顺序 %s', async suffix => {
+    renderApp(url + '&sort=custom' + suffix);
+    expect((await screen.findAllByRole('link', { name: '书签甲' })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: '上移 书签甲' })).not.toBeInTheDocument();
+  });
+  it('跨页分类可完整加载后再调整顺序', async () => {
+    books.push(...Array.from({ length: 99 }, (_, index) => ({ ...book, categoryId, id: 'additional-' + index, title: '额外书签 ' + index })));
+    renderApp(url + '&sort=custom');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '调整顺序' }));
+    await screen.findByRole('button', { name: '上移 额外书签 98' });
+    await user.click(screen.getByRole('button', { name: '完成调整' }));
+    expect(screen.queryByRole('button', { name: '上移 书签乙' })).not.toBeInTheDocument();
+  });
+  it('访客可以查看手动顺序', async () => {
+    authenticated = false;
+    renderApp(url + '&sort=custom');
+    await screen.findByText(/登录后可调整顺序/);
+    await screen.findByRole('link', { name: '书签甲' });
+    expect(screen.queryByRole('button', { name: '上移 书签甲' })).not.toBeInTheDocument();
+  });
+  it('冲突时重载并保留已保存的顺序', async () => {
+    staleOrder = true;
+    const notify = vi.spyOn(toast, 'error');
+    renderApp(url + '&sort=custom');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '调整顺序' }));
+    await user.click(await screen.findByRole('button', { name: '上移 书签乙' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('书签内容已变化，请根据刷新后的列表重试'));
+    expect(screen.getByRole('button', { name: '上移 书签甲' })).toHaveAttribute('aria-disabled', 'true');
+  });
+});
 
 describe('书签搜索中文输入', () => {
   const searchRequests = () => vi.mocked(fetch).mock.calls.map(([input]) => new URL(input as string, 'http://localhost'))

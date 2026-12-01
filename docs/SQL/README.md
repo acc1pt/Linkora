@@ -17,6 +17,8 @@
 | `202611020001_secondary_url` | [书签地址2](变更记录/202611020001_secondary_url.sql) | 为书签增加可空的 `url2`，已有原地址保持不变 |
 | `202611020002_iconify_source` | [Iconify 图标来源](变更记录/202611020002_iconify_source.sql) | 新增 `ICONIFY` 来源与 `iconify_id`，已有图标配置保持不变 |
 | `202611020003_display_preferences` | [显示偏好](变更记录/202611020003_display_preferences.sql) | 书签、分类字号及工作空间导航显示设置，旧用户默认全部显示 |
+| `202612010001_bookmark_manual_order` | [书签手动排序](变更记录/202612010001_bookmark_manual_order.sql) | 按分类增加书签排序字段，旧书签按创建时间初始化 |
+| `202612010002_bookmark_view_order` | [分类页面书签顺序](变更记录/202612010002_bookmark_view_order.sql) | 分别保存每个分类页面的书签顺序 |
 
 `init.sql` 已覆盖以上所有版本。初始化后无需再次执行这些增量 SQL。
 
@@ -76,6 +78,8 @@ node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migra
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202611020001_secondary_url --schema apps/api/prisma/schema.prisma
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202611020002_iconify_source --schema apps/api/prisma/schema.prisma
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202611020003_display_preferences --schema apps/api/prisma/schema.prisma
+node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202612010001_bookmark_manual_order --schema apps/api/prisma/schema.prisma
+node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202612010002_bookmark_view_order --schema apps/api/prisma/schema.prisma
 pnpm db:migrate
 ```
 

@@ -47,6 +47,12 @@ export class CategoryReorderDto {
   @ApiProperty({ enum: ['before', 'after'] }) @IsIn(['before', 'after']) position!: 'before' | 'after';
 }
 
+export class BookmarkReorderDto extends CategoryReorderDto {
+  @ApiProperty({ required: false, format: 'uuid', description: '正在查看的分类页面 ID，省略时使用书签所属分类' })
+  @ValidateIf(optional) @IsUUID() categoryId?: string;
+  @ApiProperty({ minimum: 0 }) @IsInt() @Min(0) expectedRevision!: number;
+}
+
 export class BookmarkDto {
   @ApiProperty({ maxLength: 200 }) @Transform(trim) @IsString() @MinLength(1) @MaxLength(200) title!: string;
   @ApiProperty({ maxLength: 4096 }) @Transform(trim) @IsUrl(bookmarkUrlOptions) @MaxLength(4096) url!: string;
@@ -66,8 +72,8 @@ export class BookmarkPatchDto extends IntersectionType(PartialType(BookmarkDto, 
 export class BookmarkQueryDto {
   @ApiProperty({ required: false, format: 'uuid' })
   @ValidateIf(optional) @IsUUID() categoryId?: string;
-  @ApiProperty({ required: false, default: true })
-  @Transform(queryBoolean) @IsBoolean() includeDescendants = true;
+  @ApiProperty({ required: false, description: '是否包含子分类。手动排序默认仅查直属书签，其他排序默认包含子分类。' })
+  @ValidateIf(optional) @Transform(queryBoolean) @IsBoolean() includeDescendants?: boolean;
   @ApiProperty({ required: false, default: '', maxLength: 500 })
   @Transform(trim) @IsString() @MaxLength(500) keyword = '';
   @ApiProperty({ required: false, type: [String] })
@@ -76,8 +82,8 @@ export class BookmarkQueryDto {
   @ApiProperty({ required: false }) @ValidateIf(optional) @Transform(queryBoolean) @IsBoolean() favorite?: boolean;
   @ApiProperty({ required: false, enum: ['all', 'private', 'public'], default: 'all' })
   @IsIn(['all', 'private', 'public']) privacy: 'all' | 'private' | 'public' = 'all';
-  @ApiProperty({ required: false, enum: ['newest', 'oldest', 'title', 'frequent'], default: 'newest' })
-  @IsIn(['newest', 'oldest', 'title', 'frequent']) sort: 'newest' | 'oldest' | 'title' | 'frequent' = 'newest';
+  @ApiProperty({ required: false, enum: ['newest', 'oldest', 'title', 'frequent', 'custom'], default: 'newest' })
+  @IsIn(['newest', 'oldest', 'title', 'frequent', 'custom']) sort: 'newest' | 'oldest' | 'title' | 'frequent' | 'custom' = 'newest';
   @ApiProperty({ required: false, minimum: 1, default: 1 }) @Type(() => Number) @IsInt() @Min(1) page = 1;
   @ApiProperty({ required: false, minimum: 1, maximum: 100, default: 50 }) @Type(() => Number) @IsInt() @Min(1) @Max(100) pageSize = 50;
 }
