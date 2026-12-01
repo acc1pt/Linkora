@@ -51,6 +51,98 @@ describe('真实 PostgreSQL API 业务边界', () => {
   beforeEach(async () => { fixture = await seedFixtures(db); });
   after(async () => { await app?.close(); await db?.$disconnect(); await rm(iconCacheDirectory, { recursive: true, force: true }); });
 
+  test('父分类可混排子分类书签，各页面独立排序，访客只读且过期重排被拒绝', async () => {
+    const auth = await login();
+    const categoryId = id('root');
+    const list = (category = categoryId) => authorized(api().get(prefix + '/bookmarks'), auth)
+      .query({ categoryId: category, sort: 'custom' }).expect(200);
+    const create = (title: string, category = categoryId) => authorized(api().post(prefix + '/bookmarks'), auth)
+      .send({ title, categoryId: category, url: 'https://example.test/' }).expect(201);
+    const moveSubcategory = (from: string, to: string) => authorized(api().post(prefix + '/categories/' + id(from) + '/reorder'), auth)
+      .send({ targetId: id(to), position: 'before' }).expect(201);
+    await moveSubcategory('front', 'back');
+    const [first, second] = [(await create('排序甲')).body.id, (await create('排序乙')).body.id];
+    const initial = await list();
+    const before = initial.body.items.map((book: { id: string }) => book.id);
+    assert.deepEqual(before.slice(-2), [first, second]);
+    assert.ok(!before.includes(id('react')));
+    const withChildren = { categoryId, sort: 'custom', includeDescendants: true };
+    const rootView = await authorized(api().get(prefix + '/bookmarks'), auth).query(withChildren).expect(200);
+    assert.deepEqual(rootView.body.items.map((book: { id: string }) => book.id), [...before, id('react'), id('deep')]);
+    assert.equal(rootView.body.total, before.length + 2);
+    const normalRoot = await authorized(api().get(prefix + '/bookmarks'), auth).query({ categoryId }).expect(200);
+    assert.deepEqual(new Set(rootView.body.items.map((book: { id: string }) => book.id)),
+      new Set(normalRoot.body.items.map((book: { id: string }) => book.id)));
+    const guest = await api().get(prefix + '/bookmarks').query(withChildren).expect(200);
+    assert.deepEqual(guest.body.items.map((book: { id: string }) => book.id), [...before.filter((value: string) => value !== id('secret')), id('react'), id('deep')]);
+    assert.equal(guest.body.revision, undefined);
+    await api().get(prefix + '/bookmarks').query({ sort: 'custom' }).expect(400);
+
+    const endpoint = prefix + '/bookmarks/' + second + '/reorder';
+    const move = { targetId: first, position: 'before', expectedRevision: initial.body.revision };
+    await api().post(endpoint).send(move).expect(401);
+    await authorized(api().post(endpoint), auth).send({ ...move, targetId: id('react') }).expect(400);
+    const results = await Promise.all([
+      authorized(api().post(endpoint), auth).send(move),
+      authorized(api().post(endpoint), auth).send(move),
+    ]);
+    assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
+    assert.equal(results.find(result => result.status === 409)?.body.code, 'BOOKMARK_ORDER_CHANGED');
+    const after = await list();
+    assert.deepEqual(after.body.items.map((book: { id: string }) => book.id), [...before.slice(0, -2), second, first]);
+    assert.equal(after.body.revision, initial.body.revision + 1);
+    assert.deepEqual((await list(id('front'))).body.items.map((book: { id: string }) => book.id), [id('react')]);
+
+    const childId = id('front');
+    const added = (await create('前端另一条', childId)).body.id;
+    const branch = () => authorized(api().get(prefix + '/bookmarks'), auth).query(withChildren).expect(200);
+    const idsOf = (result: { body: { items: { id: string }[] } }) => result.body.items.map(book => book.id);
+    const branchBefore = await branch();
+    const directAfter = idsOf(after);
+    assert.deepEqual(idsOf(branchBefore), [...directAfter, id('react'), id('deep'), added]);
+    const moveOnView = (bookId: string, targetId: string, view: string, rev: number) =>
+      authorized(api().post(prefix + '/bookmarks/' + bookId + '/reorder'), auth)
+        .send({ categoryId: view, targetId, position: 'before', expectedRevision: rev });
+    await moveOnView(added, id('react'), id('back'), branchBefore.body.revision).expect(400);
+    await moveOnView(id('deep'), id('react'), childId, branchBefore.body.revision).expect(400);
+    await moveOnView(added, directAfter[0], categoryId, branchBefore.body.revision).expect(201);
+    const mixed = [added, ...directAfter, id('react'), id('deep')];
+    assert.deepEqual(idsOf(await branch()), mixed);
+    const childBefore = await list(childId);
+    assert.deepEqual(idsOf(childBefore), [id('react'), added]);
+    await moveOnView(added, id('react'), childId, childBefore.body.revision).expect(201);
+    assert.deepEqual(idsOf(await list(childId)), [added, id('react')]);
+    assert.deepEqual(idsOf(await branch()), mixed);
+    assert.deepEqual(idsOf(await api().get(prefix + '/bookmarks').query(withChildren).expect(200)), mixed.filter(book => book !== id('secret')));
+    const appended = (await create('后端新书签', id('back'))).body.id;
+    assert.deepEqual(idsOf(await branch()), [...mixed, appended]);
+    await authorized(api().patch(prefix + '/bookmarks/' + added), auth).send({ categoryId: id('back') }).expect(200);
+    assert.deepEqual(idsOf(await list(childId)), [id('react')]);
+    assert.deepEqual(idsOf(await branch()), [...mixed, appended]);
+    await authorized(api().patch(prefix + '/bookmarks/' + added), auth).send({ categoryId: childId }).expect(200);
+    assert.deepEqual(idsOf(await list(childId)), [id('react'), added]);
+  });
+
+  test('编辑和批量移入追加到目标分类末尾，同分类修改保留位置', async () => {
+    const auth = await login();
+    const target = id('empty');
+    const source = id('root');
+    const create = async (title: string, categoryId: string) => (await authorized(api().post(prefix + '/bookmarks'), auth)
+      .send({ title, categoryId, url: 'https://example.test/' }).expect(201)).body.id as string;
+    const targetFirst = await create('目标旧书签', target);
+    const editId = await create('单独移入', source);
+    const batchFirst = await create('批量移入甲', source);
+    const batchSecond = await create('批量移入乙', source);
+    const patch = (bookId: string, data: object) => authorized(api().patch(prefix + '/bookmarks/' + bookId), auth).send(data).expect(200);
+    await patch(editId, { categoryId: target });
+    await (await batch(auth, 'MOVE_CATEGORY', [batchSecond, targetFirst, batchFirst], { categoryId: target })).expect(201);
+    await patch(targetFirst, { categoryId: target, title: '目标改名' });
+    const last = await create('新建末尾', target);
+    await authorized(api().delete(prefix + '/bookmarks/' + batchFirst), auth).expect(200);
+    const result = await api().get(prefix + '/bookmarks').query({ categoryId: target, sort: 'custom' }).expect(200);
+    assert.deepEqual(result.body.items.map((book: { id: string }) => book.id), [targetFirst, editId, batchSecond, last]);
+  });
+
   test('初始化不覆盖现有所有者，并由数据库保证唯一账号', async () => {
     await assert.rejects(initializeOwner(db, 'other@example.test', TEST_PASSWORD), /已存在/);
     await assert.rejects(db.user.create({ data: { email: 'other@example.test', passwordHash: 'unused', singleton: false } }));

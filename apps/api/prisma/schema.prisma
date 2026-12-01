@@ -47,6 +47,7 @@ model Category {
   parent    Category? @relation("CategoryTree", fields: [ownerId, parentId], references: [ownerId, id], onDelete: Restrict, onUpdate: NoAction)
   children  Category[] @relation("CategoryTree")
   bookmarks Bookmark[]
+  bookmarkOrders BookmarkViewOrder[]
 
   @@unique([ownerId, id])
   @@index([ownerId, parentId])
@@ -64,6 +65,7 @@ model Bookmark {
   notes         String   @default("")
   isPrivate     Boolean  @default(false) @map("is_private")
   isFavorite    Boolean  @default(false) @map("is_favorite")
+  sortOrder     Int      @default(0) @map("sort_order")
   visitCount    Int      @default(0) @map("visit_count")
   lastVisitedAt DateTime? @map("last_visited_at") @db.Timestamptz
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
@@ -72,11 +74,26 @@ model Bookmark {
   category      Category? @relation(fields: [ownerId, categoryId], references: [ownerId, id], onDelete: Restrict, onUpdate: NoAction)
   tags          BookmarkTag[]
   icon          BookmarkIcon?
+  viewOrders    BookmarkViewOrder[]
 
   @@unique([ownerId, id])
   @@index([ownerId, categoryId, createdAt])
+  @@index([ownerId, categoryId, sortOrder, id])
   @@index([ownerId, isFavorite])
   @@map("bookmarks")
+}
+
+model BookmarkViewOrder {
+  ownerId        String @map("owner_id") @db.Uuid
+  viewCategoryId String @map("view_category_id") @db.Uuid
+  bookmarkId     String @map("bookmark_id") @db.Uuid
+  position       Int
+  viewCategory   Category @relation(fields: [ownerId, viewCategoryId], references: [ownerId, id], onDelete: Cascade, onUpdate: NoAction)
+  bookmark       Bookmark @relation(fields: [ownerId, bookmarkId], references: [ownerId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([viewCategoryId, bookmarkId])
+  @@index([ownerId, bookmarkId])
+  @@map("bookmark_view_orders")
 }
 
 enum IconSource {
