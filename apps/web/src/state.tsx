@@ -3,12 +3,24 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api, ApiError, resetRequests, StaleSessionError, type RequestOptions } from './api';
-import { defaults, flattenCategories, normalizePreferences, type AddressMode, type Category, type Home, type Identity, type Impact, type Preferences, type IconRefreshJob } from './types';
+import { defaults, flattenCategories, isBookmarkSort, normalizePreferences, type AddressMode, type BookmarkSort, type Category, type Home, type Identity, type Impact, type Preferences, type IconRefreshJob } from './types';
 import { IconGeneration } from './icon-generation';
 
 export interface ConfirmOptions { title: string; description: string; impact?: Impact; label?: string; danger?: boolean }
 export type ActiveDialog = null | { kind: 'login' | 'account' | 'manager' | 'preferences' } | { kind: 'category'; category?: Category; parentId?: string | null };
 const addressModeKey = 'linkora.bookmark.addressMode';
+const categorySortsKey = 'linkora.bookmark.categorySorts';
+
+function storedCategorySorts(): Map<string, BookmarkSort> {
+  const sorts = new Map<string, BookmarkSort>();
+  try {
+    const stored = JSON.parse(localStorage.getItem(categorySortsKey) || '{}') as Record<string, unknown>;
+    for (const [id, sort] of Object.entries(stored)) {
+      if (isBookmarkSort(sort)) sorts.set(id, sort);
+    }
+  } catch { /* 存储不可用时使用默认排序。 */ }
+  return sorts;
+}
 
 function storedAddressMode(): AddressMode {
   try { return localStorage.getItem(addressModeKey) === 'url2' ? 'url2' : 'url'; }
@@ -24,6 +36,14 @@ function guestPreferences(): Preferences {
 
 function useAppState() {
   const [addressMode, setAddressMode] = useState(storedAddressMode);
+  const [categorySorts, setCategorySorts] = useState(storedCategorySorts);
+  const rememberCategorySort = (categoryId: string, sort: BookmarkSort) => {
+    if (categorySorts.get(categoryId) === sort) return;
+    const next = new Map(categorySorts).set(categoryId, sort);
+    setCategorySorts(next);
+    try { localStorage.setItem(categorySortsKey, JSON.stringify(Object.fromEntries(next))); }
+    catch { /* 存储不可用时，本次打开期间仍会记住排序。 */ }
+  };
   const updateAddressMode = (mode: AddressMode) => {
     setAddressMode(mode);
     try { localStorage.setItem(addressModeKey, mode); } catch { /* 禁用存储时仍允许切换访问地址。 */ }
@@ -161,7 +181,7 @@ function useAppState() {
       description: '此修改会让部分内容对访客可见，请核对影响范围。', impact, label: '确认修改并公开', danger: true })) return null;
     return call<T>(`/${resource}/${id}`, { method: 'PATCH', body: { ...(payload as object), expectedRevision: impact.revision, confirmedPublic: true } });
   };
-  return { identity, identityQuery, scope, ready, call, addressMode, updateAddressMode, iconGeneration, reloadIcons, iconJob: iconJobId ? iconJobQuery.data : undefined,
+  return { identity, identityQuery, scope, ready, call, addressMode, updateAddressMode, categorySorts, rememberCategorySort, iconGeneration, reloadIcons, iconJob: iconJobId ? iconJobQuery.data : undefined,
     iconJobId, startingIcons, startIconRefresh, dismissIconJob: () => setIconTask(null), categoriesQuery, categories: categoriesQuery.data || [],
     flatCategories: flattenCategories(categoriesQuery.data || []), homeQuery, tagsQuery, preferences, preferencesQuery,
     updatePreferences, refresh, login, logout, dialog, confirmation, setDialog, closeDialog, confirm, openLogin, openCategory, openManager, addBookmark, saveWithPreview };

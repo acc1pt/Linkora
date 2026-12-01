@@ -7,7 +7,7 @@ import { useApp, errorMessage } from './state';
 import { ApiError, StaleSessionError } from './api';
 import { OrderControls, fetchCompleteBookmarkOrder, useOrderDrag } from './bookmark-ordering';
 import type { RelativePosition } from './ordering';
-import { domain, resolveBookmarkUrl, type AddressMode, type Bookmark, type Impact, type Operation, type Page } from './types';
+import { domain, isBookmarkSort, resolveBookmarkUrl, type AddressMode, type Bookmark, type Impact, type Operation, type Page } from './types';
 
 export function VisitLink({ book, className = '', children }: { book: Bookmark; className?: string; children: React.ReactNode }) {
   const app = useApp();
@@ -43,12 +43,14 @@ export function LibraryPage() {
   if (params.get('filter') === 'starred') requestParams.set('favorite', 'true');
   const categoryId = params.get('categoryId');
   const category = app.flatCategories.find(item => item.id === categoryId);
-  const requestedSort = params.get('sort') || 'newest';
+  const urlSort = params.get('sort');
+  const rememberedSort = categoryId ? app.categorySorts.get(categoryId) : undefined;
+  const requestedSort = isBookmarkSort(urlSort) ? urlSort : rememberedSort ?? 'newest';
   const sortValue = requestedSort === 'custom' && !categoryId ? 'newest' : requestedSort;
   const manualSort = sortValue === 'custom';
   if (category?.parentId) requestParams.set('includeDescendants', 'false');
   else if (manualSort) requestParams.set('includeDescendants', 'true');
-  if (requestedSort !== sortValue) requestParams.set('sort', sortValue);
+  if (urlSort !== null || sortValue !== 'newest') requestParams.set('sort', sortValue);
   const hasFilters = Boolean(params.get('keyword')?.trim() || requestParams.get('tagIds') || requestParams.has('favorite')
     || (params.get('privacy') && params.get('privacy') !== 'all'));
   const canEditOrder = manualSort && app.identity.authenticated && !hasFilters && !selectionEnabled;
@@ -118,9 +120,11 @@ export function LibraryPage() {
   };
   const title = category?.name || (params.get('filter') === 'starred' ? '星标收藏' : params.get('privacy') === 'private' ? '私密书签' : '全部书签');
   const toggleOrderEditing = () => {
+    if (categoryId) app.rememberCategorySort(categoryId, 'custom');
     setOrderEdit(editingOrder ? null : { key, loadAll: partialOrder });
   };
   const changeFilter = (name: string, value: string) => {
+    if (name === 'sort' && categoryId && isBookmarkSort(value)) app.rememberCategorySort(categoryId, value);
     const next = new URLSearchParams(params); if (value) next.set(name, value); else next.delete(name); next.delete('page'); next.delete('orderAll'); if (name === 'favorite') next.delete('filter'); setParams(next);
   };
   const toggle = (id: string) => select(selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id]);

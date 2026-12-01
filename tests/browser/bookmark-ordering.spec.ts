@@ -59,7 +59,15 @@ test('分类手动排序可拖动或点击移动，刷新后仍按保存顺序�
     await expect(rows.first()).toHaveAttribute('data-order-id', bookmarkIds[1]);
     await done.click();
     await expect(page.locator('.order-controls')).toHaveCount(0);
+    if (isMobile) await page.getByRole('button', { name: '打开分类导航' }).click();
+    await page.locator('.brand').click();
+    if (isMobile) await page.getByRole('button', { name: '打开分类导航' }).click();
+    await page.locator(`[data-category-id="${categoryId}"] .tree-main`).click();
+    await expect(sort).toHaveValue('custom');
+    await expect(page.locator('.bookmark-tile').first()).toContainText('排序乙');
+    await expect(page.locator('.order-controls')).toHaveCount(0);
     await page.reload();
+    await expect(sort).toHaveValue('custom');
     await expect(page.locator('.bookmark-tile').first()).toContainText('排序乙');
     await expect(page.locator('.order-controls')).toHaveCount(0);
     await edit.click();

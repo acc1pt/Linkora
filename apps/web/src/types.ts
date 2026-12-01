@@ -9,6 +9,10 @@ export interface Bookmark {
   isFavorite: boolean; visitCount: number; createdAt: string; updatedAt: string;
 }
 export interface Page { items: Bookmark[]; total: number; page: number; pageSize: number; revision?: number }
+export type BookmarkSort = 'newest' | 'oldest' | 'frequent' | 'title' | 'custom';
+export function isBookmarkSort(value: unknown): value is BookmarkSort {
+  return value === 'newest' || value === 'oldest' || value === 'frequent' || value === 'title' || value === 'custom';
+}
 export type IconLibrarySource = 'dashboard' | 'iconify';
 export interface BookmarkIconConfig { source: 'auto' | IconLibrarySource | 'upload'; version: string | null; dashboardId: string | null; iconifyId: string | null; uploaded: boolean }
 export interface IconLibraryPage { items: { id: string; name: string }[]; total: number; page: number; pageSize: number }

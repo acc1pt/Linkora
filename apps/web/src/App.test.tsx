@@ -170,6 +170,39 @@ describe('分类直属书签手动排序', () => {
     expect((await screen.findAllByRole('link', { name: '书签甲' })).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '上移 书签甲' })).not.toBeInTheDocument();
   });
+  it('各分类记住自己的排序，重新打开后仍可恢复', async () => {
+    categories.push({ ...categories[0], id: 'other-category', name: '另一个分类', path: '另一个分类', count: 0 });
+    const user = userEvent.setup();
+    const app = renderApp(url);
+    const sort = () => screen.getByLabelText('排序');
+    const openCategory = (name: RegExp) => user.click(within(screen.getByRole('navigation', { name: '多级分类树' })).getByRole('button', { name }));
+    await user.selectOptions(await screen.findByLabelText('排序'), 'custom');
+    await screen.findByRole('button', { name: '调整顺序' });
+    await openCategory(/^另一个分类/);
+    expect(sort()).toHaveValue('newest');
+    await user.selectOptions(sort(), 'title');
+    await openCategory(/^排序分类/);
+    expect(sort()).toHaveValue('custom');
+    await screen.findByRole('button', { name: '调整顺序' });
+    expect(screen.queryByRole('button', { name: '完成调整' })).not.toBeInTheDocument();
+    await openCategory(/^另一个分类/);
+    expect(sort()).toHaveValue('title');
+    app.unmount();
+    const reopened = renderApp(url);
+    expect(await screen.findByLabelText('排序')).toHaveValue('custom');
+    await user.selectOptions(sort(), 'newest');
+    reopened.unmount();
+    renderApp(url);
+    expect(await screen.findByLabelText('排序')).toHaveValue('newest');
+  });
+  it('网址指定的排序优先，但打开链接不会覆盖已记住的排序', async () => {
+    localStorage.setItem('linkora.bookmark.categorySorts', JSON.stringify({ [categoryId]: 'custom' }));
+    const app = renderApp(url + '&sort=oldest');
+    expect(await screen.findByLabelText('排序')).toHaveValue('oldest');
+    app.unmount();
+    renderApp(url);
+    expect(await screen.findByLabelText('排序')).toHaveValue('custom');
+  });
   it('跨页分类可完整加载后再调整顺序', async () => {
     books.push(...Array.from({ length: 99 }, (_, index) => ({ ...book, categoryId, id: 'additional-' + index, title: '额外书签 ' + index })));
     renderApp(url + '&sort=custom');
