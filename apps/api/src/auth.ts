@@ -10,6 +10,8 @@ import { LoginDto } from './dto';
 export interface Viewer { ownerId: string | null; email?: string; csrfToken?: string; tokenHash?: string }
 export interface AuthRequest extends Request { viewer: Viewer }
 export const Public = () => SetMetadata('public', true);
+// Only controllers which verify their own setup or job token may bypass database-backed sessions.
+export const ControlAccess = () => SetMetadata('control-access', true);
 export const Identity = createParamDecorator((_: unknown, ctx: ExecutionContext): Viewer => ctx.switchToHttp().getRequest<AuthRequest>().viewer);
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const equal = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -21,11 +23,32 @@ export class AuthService {
   private readonly attempts = new Map<string, { hits: number; until: number }>();
   constructor(private readonly db: Database, private readonly config: AppConfig) {}
 
+  private countAttempt(request: Request) {
+    const now = Date.now();
+    for (const [key, value] of this.attempts) if (value.until <= now) this.attempts.delete(key);
+    const key = request.ip || 'unknown';
+    const attempt = this.attempts.get(key) || { hits: 0, until: now + this.config.loginWindowMs };
+    attempt.hits++;
+    this.attempts.set(key, attempt);
+    if (attempt.hits > this.config.loginLimit) throw new HttpException('登录尝试过多，请稍后重试', HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  async reauthenticate(ownerId: string, password: string, request: Request) {
+    this.origin(request);
+    this.countAttempt(request);
+    const user = await this.db.user.findUnique({ where: { id: ownerId }, select: { passwordHash: true } });
+    if (!user) throw new UnauthorizedException('登录状态已失效，请重新登录');
+    if (!await argon2.verify(user.passwordHash, password)) throw new ForbiddenException({
+      statusCode: HttpStatus.FORBIDDEN, code: 'REAUTHENTICATION_FAILED', message: '当前 Linkora 密码不正确，请重新输入',
+    });
+  }
+
   origin(request: Request) {
     if (!this.config.allowedOrigins.some(url => url.origin === request.get('origin'))) throw new ForbiddenException('请求来源不允许');
   }
 
   async resolve(request: Request, response?: Response): Promise<Viewer> {
+    if (this.db.restoring) throw new HttpException('数据库正在恢复，请稍后刷新', HttpStatus.SERVICE_UNAVAILABLE);
     const token: unknown = request.cookies?.[this.config.cookieName];
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return { ownerId: null };
     const tokenHash = hash(token);
@@ -38,12 +61,7 @@ export class AuthService {
   async login(dto: LoginDto, request: Request, response: Response) {
     this.origin(request);
     const now = Date.now();
-    for (const [key, value] of this.attempts) if (value.until <= now) this.attempts.delete(key);
-    const key = request.ip || 'unknown';
-    const attempt = this.attempts.get(key) || { hits: 0, until: now + this.config.loginWindowMs };
-    attempt.hits++;
-    this.attempts.set(key, attempt);
-    if (attempt.hits > this.config.loginLimit) throw new HttpException('登录尝试过多，请稍后重试', HttpStatus.TOO_MANY_REQUESTS);
+    this.countAttempt(request);
     const user = await this.db.user.findUnique({ where: { email: dto.email } });
     if (!user || !await argon2.verify(user.passwordHash, dto.password)) throw new UnauthorizedException('账号或密码错误');
     const token = randomBytes(32).toString('hex');
@@ -68,6 +86,7 @@ class AuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<AuthRequest>();
     const response = context.switchToHttp().getResponse<Response>();
+    if (this.reflector.getAllAndOverride<boolean>('control-access', [context.getHandler(), context.getClass()])) return true;
     request.viewer = await this.auth.resolve(request, response);
     if (this.reflector.getAllAndOverride<boolean>('public', [context.getHandler(), context.getClass()])) return true;
     if (!request.viewer.ownerId) throw new UnauthorizedException('请先登录');

@@ -4,13 +4,13 @@ export class StaleSessionError extends Error { constructor() { super('身份已�
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string, public jobId?: string) { super(message); }
 }
-export interface RequestOptions { method?: string; body?: unknown; signal?: AbortSignal; csrf?: string }
+export interface RequestOptions { method?: string; body?: unknown; signal?: AbortSignal; csrf?: string; headers?: Record<string, string> }
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const version = epoch;
   const multipart = options.body instanceof FormData;
   const response = await fetch('/api/v1' + path, {
     method: options.method || 'GET', credentials: 'same-origin', signal: options.signal,
-    headers: { ...(options.body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }), ...(options.csrf ? { 'X-CSRF-Token': options.csrf } : {}) },
+    headers: { ...(options.body === undefined || multipart ? {} : { 'Content-Type': 'application/json' }), ...(options.csrf ? { 'X-CSRF-Token': options.csrf } : {}), ...options.headers },
     body: options.body === undefined ? undefined : multipart ? options.body as FormData : JSON.stringify(options.body),
   });
   const data = await response.json().catch(() => {

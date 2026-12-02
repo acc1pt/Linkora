@@ -40,3 +40,17 @@ describe('身份边界与错误反馈', () => {
     await expect(api('/home')).rejects.toThrow('服务暂时不可用，请稍后重试');
   });
 });
+
+it('再次验证密码错误可读且不触发退出，原会话还能继续请求', async () => {
+  const listener = vi.fn(); window.addEventListener('session-expired', listener);
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ code: 'REAUTHENTICATION_FAILED', message: '当前 Linkora 密码不正确，请重新输入' }) })
+    .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ authenticated: true }) }));
+  try {
+    await expect(api('/backups/restore', { method: 'POST', body: {}, csrf: 'csrf-test' })).rejects.toMatchObject({
+      status: 403, code: 'REAUTHENTICATION_FAILED', message: '当前 Linkora 密码不正确，请重新输入',
+    });
+    expect(listener).not.toHaveBeenCalled();
+    await expect(api('/auth/me')).resolves.toMatchObject({ authenticated: true });
+  } finally { window.removeEventListener('session-expired', listener); }
+});

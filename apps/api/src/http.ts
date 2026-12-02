@@ -33,7 +33,7 @@ export function configureHttp(app: INestApplication) {
   app.useGlobalFilters(new ApiErrorFilter());
   const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Linkora API').setVersion('1.0').addCookieAuth('linkora_session').build());
   for (const [path, item] of Object.entries(document.paths)) {
-    for (const method of ['get', 'post', 'patch', 'delete'] as const) {
+    for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
       const operation = item[method];
       if (!operation) continue;
       for (const status of [400, 401, 403, 404, 409, 429, 500]) {
@@ -45,7 +45,11 @@ export function configureHttp(app: INestApplication) {
         } } } },
         };
       }
-      if (method !== 'get' && !path.endsWith('/auth/login')) {
+      if (path.includes('/setup/')) {
+        if (method !== 'get') operation.parameters = [...operation.parameters || [], { in: 'header', name: 'X-Setup-Token', required: true, description: '服务器初始化口令，仅限无账号的站点', schema: { type: 'string' } }];
+      } else if (path.includes('/backups/jobs/')) {
+        operation.parameters = [...operation.parameters || [], { in: 'header', name: 'X-Restore-Token', required: true, description: '仅用于读取该恢复任务的随机进度凭证', schema: { type: 'string' } }];
+      } else if (method !== 'get' && !path.endsWith('/auth/login')) {
         operation.parameters = [...operation.parameters || [], { in: 'header', name: 'X-CSRF-Token', required: true, description: '登录或身份检查响应中的 csrfToken', schema: { type: 'string' } }];
       }
     }

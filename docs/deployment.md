@@ -1,5 +1,7 @@
 # Git 镜像交付与 NC 验证
 
+全新 VPS 的独立部署优先使用项目根目录 `compose.yaml`，内置数据库并支持网页首次恢复；步骤见 [WebDAV 备份与恢复](webdav-backup.md)。本文继续说明现有外部 PostgreSQL 和代理环境的部署。
+
 当前执行顺序是先本地直启验证，后由 Git 平台打包镜像，再到 NC 验证容器。以下是后续发布步骤；配置文件已准备，不代表镜像已经构建、推送或在 NC 运行。
 
 ## 发布输入
@@ -16,7 +18,7 @@
 2. 按 `deploy/.env.example` 配置镜像前缀、配对版本、数据库连接和 `https://nav.icio.eu.org` 站点地址。私有镜像使用仅有拉取权限的凭据登录镜像仓库。
 3. 确认 `10.144.144.10:8080` 未占用及 `172.16.15.0/24` 无冲突；Web 同时加入 `proxy_network`。Cloudflare Tunnel 的 `nav.icio.eu.org` 公开主机名指向 Traefik HTTP 入口。浏览器登录来源必须与 `SITE_URL` 或 `ALLOWED_ORIGINS` 中的一个来源相同；生产启用 HTTP 来源时须设置 `ALLOW_INSECURE_HTTP=true`。
 4. 执行 Compose 拉取和启动。API 先部署迁移，成功后启动；Web 等待 API 健康检查通过。
-5. 用 `deploy/init-owner.sh` 初始化唯一所有者；已有账号时命令拒绝覆盖。正式账号和数据不加载测试夹具。
+5. 首次打开网页后，通过服务器初始化口令选择创建账号或从 WebDAV 恢复；口令在 API 容器执行 `node dist/setup-token.js` 获取。仍可用 `deploy/init-owner.sh` 初始化唯一所有者；已有账号时命令拒绝覆盖。正式账号和数据不加载测试夹具。
 6. 以访客和所有者分别验证首页、列表、搜索、分类统计、私密直达请求和批量操作，再核对镜像源码提交标签。
 
 ## 域名与内网 IP 同时登录
@@ -61,6 +63,8 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d api
 图标刷新任务只作用于自动来源，按 origin 共享结果、限制并发，失败保留旧图。全库范围包含私密书签且不受当前页面筛选限制。任务不跨 API 重启续跑，进度丢失时重新发起；已完成的缓存仍在。Dashboard 索引随应用交付，更新命令为 `node scripts/update-dashboard-icons.mjs <40 位上游提交>`；已有人工选择保留原提交。
 
 ## PG 原生备份与独立恢复演练
+
+账号弹窗中的网页 WebDAV 备份及空库恢复步骤见 [WebDAV 数据库备份](webdav-backup.md)。该功能生成的归档未加密；保管与恢复时应遵循文档中的密钥和隐私要求。
 
 以下命令在 NC 终端执行。完整备份必须将 PG dump 和上传卷归入同一备份集，并在暂停本项目 API 写入期间取得；缓存卷无需备份。文件权限通过 `umask` 限制，数据库管理员身份从现有容器环境读取，不在命令中填写密码。
 

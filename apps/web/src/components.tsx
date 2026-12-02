@@ -44,17 +44,19 @@ export function SiteIcon({ title, url, bookmarkId }: { title: string; url: strin
   const generation = useContext(IconGeneration);
   return <SiteIconBody key={`${bookmarkId || ''}:${url}:${generation}`} title={title} url={url} bookmarkId={bookmarkId} generation={generation} />;
 }
-export function Modal({ open = true, title, description, children, onClose, wide = false }: { open?: boolean; title: string; description?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
-  const descriptionId = useId();
-  return <Dialog.Root open={open} onOpenChange={value => { if (!value) onClose(); }}><Dialog.Portal>
+export function Modal({ open = true, title, description, children, onClose, wide = false, className = '', closeDisabled = false, restoreFocus = false }: { open?: boolean; title: string; description?: string; children: ReactNode; onClose: () => void; wide?: boolean; className?: string; closeDisabled?: boolean; restoreFocus?: boolean }) {
+  const descriptionId = useId(), previousFocus = useRef(document.activeElement);
+  return <Dialog.Root open={open} onOpenChange={value => { if (!value && !closeDisabled) onClose(); }}><Dialog.Portal>
     <Dialog.Overlay className="modal-overlay" />
-    <Dialog.Content className={`modal-content ${wide ? 'modal-wide' : ''}`} aria-describedby={description ? descriptionId : undefined} onCloseAutoFocus={event => {
-      event.preventDefault(); document.querySelector<HTMLInputElement>('#library-search, #top-search')?.focus();
+    <Dialog.Content className={`modal-content ${wide ? 'modal-wide' : ''} ${className}`} aria-describedby={description ? descriptionId : undefined} onCloseAutoFocus={event => {
+      event.preventDefault();
+      if (restoreFocus && previousFocus.current instanceof HTMLElement && previousFocus.current.isConnected) previousFocus.current.focus();
+      else document.querySelector<HTMLInputElement>('#library-search, #top-search')?.focus();
     }}>
       <div className="modal-body"><div className="modal-header"><div>
         <Dialog.Title asChild><h2>{title}</h2></Dialog.Title>
         {description && <Dialog.Description id={descriptionId} asChild><p>{description}</p></Dialog.Description>}
-      </div><Dialog.Close className="icon-btn" aria-label="关闭弹窗"><Icon name="x" /></Dialog.Close></div>{children}</div>
+      </div><Dialog.Close className="icon-btn" aria-label="关闭弹窗" disabled={closeDisabled}><Icon name="x" /></Dialog.Close></div>{children}</div>
     </Dialog.Content>
   </Dialog.Portal></Dialog.Root>;
 }

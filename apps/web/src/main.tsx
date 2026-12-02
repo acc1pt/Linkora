@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { Toaster } from 'sonner';
 import App from './App';
+import { InitializationGate } from './setup-wizard';
 import { AppProvider } from './state';
 import './style.css';
 
@@ -20,4 +21,4 @@ function Notifications() {
   return <Toaster richColors position={mobile ? 'top-center' : 'bottom-right'} offset={mobile ? 72 : 32} mobileOffset={mobile ? 72 : 16} visibleToasts={mobile ? 1 : 3} closeButton={!mobile} style={mobile ? { pointerEvents: 'none' } : undefined} />;
 }
 
-createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}><BrowserRouter><AppProvider><App /><Notifications /></AppProvider></BrowserRouter></QueryClientProvider>);
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}><BrowserRouter><InitializationGate><AppProvider><App /><Notifications /></AppProvider></InitializationGate></BrowserRouter></QueryClientProvider>);

@@ -1,5 +1,10 @@
 FROM node:24.22.2-bookworm-slim AS base
-RUN apt-get update && apt-get install --yes --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install --yes --no-install-recommends openssl ca-certificates curl gnupg tar \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install --yes --no-install-recommends postgresql-client-16 \
+    && rm -rf /var/lib/apt/lists/*
 
 FROM base AS build
 WORKDIR /workspace
@@ -15,11 +20,11 @@ WORKDIR /runtime
 RUN DATABASE_URL=postgresql://build_only:unused@127.0.0.1:5432/build_only node node_modules/prisma/build/index.js generate --schema prisma/schema.prisma
 
 FROM base AS runtime
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 APP_STATE_DIR=/app/data/backup-control
 WORKDIR /app
 COPY --from=build --chown=node:node /runtime /app
 COPY --chmod=755 deploy/start-api.sh /app/start-api.sh
-RUN mkdir -p /app/data/site-icons /app/data/icon-uploads && chown -R node:node /app/data/site-icons /app/data/icon-uploads
+RUN mkdir -p /app/data/site-icons /app/data/icon-uploads /app/data/backup-control && chown -R node:node /app/data/site-icons /app/data/icon-uploads /app/data/backup-control
 USER node
 EXPOSE 3000
 ENTRYPOINT ["/app/start-api.sh"]

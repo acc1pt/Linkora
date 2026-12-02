@@ -5,6 +5,10 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:?请设置 NC 专用数据库连接}
+      APP_STATE_DIR: /app/data/backup-control
+      APP_VERSION: ${APP_VERSION:-development}
+      LINKORA_SETUP_TOKEN: ${LINKORA_SETUP_TOKEN:-}
+      WEBDAV_CREDENTIAL_KEY: ${WEBDAV_CREDENTIAL_KEY:-}
       SITE_URL: ${SITE_URL:?请设置完整站点地址}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       SESSION_DAYS: ${SESSION_DAYS:-7}
@@ -13,6 +17,7 @@ services:
       ICON_CACHE_DIR: ${ICON_CACHE_DIR:-/app/data/site-icons}
       ICON_UPLOAD_DIR: ${ICON_UPLOAD_DIR:-/app/data/icon-uploads}
     volumes:
+      - app_state:/app/data/backup-control
       - site_icons:${ICON_CACHE_DIR:-/app/data/site-icons}
       - icon_uploads:${ICON_UPLOAD_DIR:-/app/data/icon-uploads}
     healthcheck:
@@ -48,3 +53,5 @@ networks:
 volumes:
   site_icons:
   icon_uploads:
+
+  app_state:

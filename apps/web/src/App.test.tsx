@@ -37,6 +37,7 @@ beforeEach(() => {
     const path = url.pathname.replace('/api/v1', '');
     const page = Number(url.searchParams.get('page') || 1), pageSize = Number(url.searchParams.get('pageSize') || 50);
     const detail = books.find(item => path === `/bookmarks/${item.id}`);
+    if (path === '/backups/webdav') return Response.json({ configured: true, directoryUrl: 'https://cloud.example.test/dav/linkora', username: 'owner' });
     if (path === '/preferences') {
       if (init?.method === 'PATCH' && !failPreferences) Object.assign(serverPreferences, JSON.parse(init.body as string));
       return Response.json(serverPreferences, { status: init?.method === 'PATCH' && failPreferences ? 503 : 200 });
@@ -419,16 +420,17 @@ describe('书签图标管理界面', () => {
   });
 });
 
-describe('显示设置', () => {
+describe('统一设置中的显示与外观', () => {
   it('分别保存书签和分类字号、导航项，并在重新打开应用后恢复', async () => {
     const view = renderApp();
-    await userEvent.click(await screen.findByRole('button', { name: '显示设置' }));
+    await userEvent.click(await screen.findByRole('button', { name: '设置' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('书签字号'), { target: { value: '18' } });
     fireEvent.change(within(dialog).getByLabelText('分类字号'), { target: { value: '16' } });
     await userEvent.click(within(dialog).getByRole('checkbox', { name: '星标收藏' }));
     await userEvent.click(within(dialog).getByRole('button', { name: '保存设置' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await screen.findByText('显示与外观已保存');
+    await userEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     expect(document.querySelector('.shell')).toHaveStyle({ '--bookmark-font-size': '18px', '--category-font-size': '16px' });
     expect(within(screen.getByRole('navigation', { name: '工作空间' })).queryByRole('button', { name: /星标收藏/ })).not.toBeInTheDocument();
     view.unmount(); renderApp();
@@ -440,19 +442,23 @@ describe('显示设置', () => {
   it('支持隐藏整个工作空间，保留分类树与设置入口，再开启时保留导航选择', async () => {
     localStorage.setItem('linkora.guest.preferences', JSON.stringify({ workspaceItems: ['all'] }));
     renderApp();
-    await userEvent.click(await screen.findByRole('button', { name: '显示设置' }));
+    await userEvent.click(await screen.findByRole('button', { name: '设置' }));
     await userEvent.click(screen.getByRole('switch', { name: '显示工作空间' }));
     expect(screen.getByRole('checkbox', { name: '全部书签' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await screen.findByText('显示与外观已保存');
+    await userEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.queryByRole('navigation', { name: '工作空间' })).not.toBeInTheDocument();
     expect(document.querySelector('.side-scroll')).not.toHaveTextContent('工作空间');
     expect(screen.getByRole('navigation', { name: '多级分类树' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '显示设置' }));
+    await userEvent.click(screen.getByRole('button', { name: '设置' }));
     await userEvent.click(screen.getByRole('switch', { name: '显示工作空间' }));
     expect(screen.getByRole('checkbox', { name: '全部书签' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: '导航首页' })).not.toBeChecked();
     await userEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await screen.findByText('显示与外观已保存');
+    await userEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(within(screen.getByRole('navigation', { name: '工作空间' })).getAllByRole('button')).toHaveLength(1);
   });
@@ -460,12 +466,13 @@ describe('显示设置', () => {
   it('没有勾选导航项时不留下空白工作空间，取消修改不改变现有设置', async () => {
     localStorage.setItem('linkora.guest.preferences', JSON.stringify({ workspaceItems: [] }));
     renderApp();
-    await userEvent.click(await screen.findByRole('button', { name: '显示设置' }));
+    await userEvent.click(await screen.findByRole('button', { name: '设置' }));
     expect(screen.queryByRole('navigation', { name: '工作空间' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('书签字号'), { target: { value: '20' } });
-    await userEvent.click(screen.getByRole('button', { name: '取消' }));
+    await userEvent.click(screen.getByRole('button', { name: '撤销修改' }));
+    await userEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     expect(document.querySelector('.shell')).toHaveStyle({ '--bookmark-font-size': '12px' });
-    await userEvent.click(screen.getByRole('button', { name: '显示设置' }));
+    await userEvent.click(screen.getByRole('button', { name: '设置' }));
     expect(screen.getByLabelText('书签字号')).toHaveValue('12');
   });
 
@@ -475,7 +482,7 @@ describe('显示设置', () => {
     renderApp();
     await waitFor(() => expect(document.querySelector('.shell')).toHaveStyle({ '--bookmark-font-size': '16px' }));
     expect(screen.queryByRole('navigation', { name: '工作空间' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '显示设置' }));
+    await userEvent.click(screen.getByRole('button', { name: '设置' }));
     fireEvent.change(screen.getByLabelText('书签字号'), { target: { value: '20' } });
     failPreferences = true;
     await userEvent.click(screen.getByRole('button', { name: '保存设置' }));
@@ -484,6 +491,8 @@ describe('显示设置', () => {
     expect(document.querySelector('.shell')).toHaveStyle({ '--bookmark-font-size': '16px' });
     failPreferences = false;
     await userEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await screen.findByText('显示与外观已保存');
+    await userEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(serverPreferences.bookmarkFontSize).toBe(20);
     expect(serverPreferences.categoryFontSize).toBe(15);
@@ -811,5 +820,101 @@ describe('删除书签', () => {
     await userEvent.click(await screen.findByRole('button', { name: '确认永久删除' }));
     await screen.findByText('共 20 条 · 第 1 / 1 页');
     expect(listRequests().at(-1)!.searchParams.get('page')).toBe('1');
+  });
+});
+
+
+describe('设置导航与操作保护', () => {
+  it('访客可调整外观，备份区提示登录且不读取私有连接', async () => {
+    renderApp();
+    await userEvent.click(await screen.findByRole('button', { name: '设置' }));
+    expect(screen.getByRole('dialog', { name: '设置' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /备份与恢复/ }));
+    expect(screen.getByRole('button', { name: '登录 Linkora' })).toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/backups/webdav'))).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: /显示与外观/ }));
+    expect(screen.getByLabelText('书签字号')).toBeVisible();
+  });
+
+  it('设置分区切换保留外观草稿，离开时可以继续编辑或放弃', async () => {
+    authenticated = true; renderApp();
+    await userEvent.click(await screen.findByRole('button', { name: '设置' }));
+    fireEvent.change(await screen.findByLabelText('书签字号'), { target: { value: '19' } });
+    await userEvent.click(screen.getByRole('button', { name: /备份与恢复/ }));
+    await screen.findByRole('tab', { name: '连接设置' });
+    await userEvent.click(screen.getByRole('button', { name: /显示与外观/ }));
+    expect(screen.getByLabelText('书签字号')).toHaveValue('19');
+    await userEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    expect(screen.getByRole('alertdialog', { name: '离开前确认' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+    expect(screen.getByLabelText('书签字号')).toHaveValue('19');
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: '放弃修改并离开' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(serverPreferences.bookmarkFontSize).toBe(defaults.bookmarkFontSize);
+  });
+
+  it('主题和恢复默认值都在保存后应用，保存后保留设置窗口', async () => {
+    renderApp(); await userEvent.click(await screen.findByRole('button', { name: '设置' }));
+    await userEvent.click(screen.getByRole('radio', { name: '深色' }));
+    expect(document.documentElement.dataset.theme).toBe('light');
+    await userEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await screen.findByText('显示与外观已保存');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(screen.getByRole('dialog', { name: '设置' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '恢复默认' }));
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    await userEvent.click(screen.getByRole('button', { name: '保存设置' }));
+    await screen.findByText('显示与外观已保存');
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(screen.getByRole('button', { name: '保存设置' })).toBeDisabled();
+  });
+
+  it('连接草稿切换后保留，关闭设置也会提醒，账号弹窗不再提供备份入口', async () => {
+    authenticated = true; renderApp();
+    await userEvent.click(await screen.findByRole('button', { name: '账号菜单' }));
+    expect(screen.queryByRole('button', { name: 'WebDAV 备份与恢复' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '关闭' }));
+    await userEvent.click(screen.getByRole('button', { name: '设置' }));
+    await userEvent.click(screen.getByRole('button', { name: /备份与恢复/ }));
+    await userEvent.click(await screen.findByRole('tab', { name: '连接设置' }));
+    await userEvent.clear(screen.getByLabelText('WebDAV 账号'));
+    await userEvent.type(screen.getByLabelText('WebDAV 账号'), 'draft-owner');
+    await userEvent.click(screen.getByRole('tab', { name: '创建备份' }));
+    await userEvent.click(screen.getByRole('button', { name: /显示与外观/ }));
+    await userEvent.click(screen.getByRole('button', { name: /备份与恢复/ }));
+    await userEvent.click(screen.getByRole('tab', { name: '连接设置' }));
+    expect(screen.getByLabelText('WebDAV 账号')).toHaveValue('draft-owner');
+    await userEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('还有未保存的修改');
+    await userEvent.click(screen.getByRole('button', { name: '放弃修改并离开' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('外观读取失败时仍可打开备份分区', async () => {
+    authenticated = true;
+    const original = fetch;
+    vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => input.includes('/preferences') ? Promise.resolve(Response.json({ message: '读取失败' }, { status: 503 })) : original(input, init)));
+    renderApp(); await userEvent.click(await screen.findByRole('button', { name: '设置' }));
+    await screen.findByRole('button', { name: '重新加载' });
+    await userEvent.click(screen.getByRole('button', { name: /备份与恢复/ }));
+    expect(await screen.findByRole('button', { name: '立即备份' })).toBeEnabled();
+  });
+
+  it('备份执行期间锁定分区和关闭，完成后恢复操作', async () => {
+    authenticated = true;
+    const original = fetch;
+    let complete!: (value: Response) => void;
+    vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => input.endsWith('/backups') && init?.method === 'POST' ? new Promise<Response>(resolve => { complete = resolve; }) : original(input, init)));
+    renderApp(); await userEvent.click(await screen.findByRole('button', { name: '设置' }));
+    await userEvent.click(screen.getByRole('button', { name: /备份与恢复/ }));
+    await userEvent.click(await screen.findByRole('button', { name: '立即备份' }));
+    expect(screen.getByRole('button', { name: '关闭弹窗' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /显示与外观/ })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: '设置' })).toBeInTheDocument();
+    complete(Response.json({ createdAt: new Date().toISOString(), includesUploads: false }));
+    await screen.findByText('备份完成');
+    expect(screen.getByRole('button', { name: '关闭弹窗' })).toBeEnabled();
   });
 });

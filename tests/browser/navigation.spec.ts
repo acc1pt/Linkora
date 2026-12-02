@@ -131,10 +131,10 @@ test('卡片作为默认视图，切换后刷新和新标签页记住选择', as
   await expect(page.locator('.bookmark-tile')).toHaveCount(3);
 });
 
-test('显示设置在卡片、列表和分类树生效，刷新保留，工作空间可全部隐藏再恢复', async ({ page, isMobile }) => {
+test('设置中的外观在卡片、列表和分类树生效，刷新保留，工作空间可全部隐藏再恢复', async ({ page, isMobile }) => {
   await page.goto('/bookmarks');
-  await page.getByRole('button', { name: '显示设置', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '显示设置' });
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '设置' });
   await dialog.getByLabel('书签字号').focus();
   await page.keyboard.press('End');
   await dialog.getByLabel('分类字号').focus();
@@ -145,6 +145,8 @@ test('显示设置在卡片、列表和分类树生效，刷新保留，工作�
   await page.screenshot({ path: test.info().outputPath('display-preferences.png'), fullPage: true });
   await dialog.getByRole('checkbox', { name: '星标收藏', exact: true }).uncheck();
   await dialog.getByRole('button', { name: '保存设置' }).click();
+  await expect(dialog.locator('.settings-save-state')).toHaveText('显示与外观已保存');
+  await dialog.getByRole('button', { name: '关闭弹窗' }).click();
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.bookmark-tile .tile-name > a').first()).toHaveCSS('font-size', '20px');
   await expect(page.locator('.bookmark-tile .tile-bottom > span').first()).toHaveCSS('font-size', '16px');
@@ -158,14 +160,16 @@ test('显示设置在卡片、列表和分类树生效，刷新保留，工作�
   const workspace = page.getByRole('navigation', { name: '工作空间', exact: true });
   await expect(workspace.getByRole('button', { name: /星标收藏/ })).toHaveCount(0);
   if (isMobile) await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '显示设置', exact: true }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   await dialog.getByRole('switch', { name: '显示工作空间' }).uncheck();
   await dialog.getByRole('button', { name: '保存设置' }).click();
+  await expect(dialog.locator('.settings-save-state')).toHaveText('显示与外观已保存');
+  await dialog.getByRole('button', { name: '关闭弹窗' }).click();
   await expect(workspace).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: '多级分类树' })).toHaveCount(1);
   await page.reload();
   await expect(workspace).toHaveCount(0);
-  await page.getByRole('button', { name: '显示设置', exact: true }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   await dialog.getByRole('switch', { name: '显示工作空间' }).check();
   await expect(dialog.getByRole('checkbox', { name: '星标收藏', exact: true })).not.toBeChecked();
   await dialog.getByRole('button', { name: '恢复默认' }).click();
