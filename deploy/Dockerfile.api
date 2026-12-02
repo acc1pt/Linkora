@@ -1,5 +1,5 @@
 FROM node:24.22.2-bookworm-slim AS base
-RUN apt-get update && apt-get install --yes --no-install-recommends openssl ca-certificates curl gnupg tar \
+RUN apt-get update && apt-get install --yes --no-install-recommends openssl ca-certificates curl gnupg tar gosu \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg \
     && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
@@ -25,6 +25,7 @@ WORKDIR /app
 COPY --from=build --chown=node:node /runtime /app
 COPY --chmod=755 deploy/start-api.sh /app/start-api.sh
 RUN mkdir -p /app/data/site-icons /app/data/icon-uploads /app/data/backup-control && chown -R node:node /app/data/site-icons /app/data/icon-uploads /app/data/backup-control
-USER node
+# The entrypoint starts as root only to take ownership of the data directories (bind mounts are
+# created as root:root by the Docker daemon) and drops to the node user before running the server.
 EXPOSE 3000
 ENTRYPOINT ["/app/start-api.sh"]

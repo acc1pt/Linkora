@@ -17,6 +17,7 @@ import { Database } from './database';
 import { IconUploads, IconUploadsModule } from './icon-uploads';
 
 import { BACKUP_NAME, manifestNames, readArchiveData, validateManifest, type BackupFile, type BackupManifest } from './backup-format';
+import { stateFailure } from './backup-state';
 import { extractArchive } from './backup-restore';
 import { BackupWorkflow } from './backup-workflow';
 
@@ -129,6 +130,15 @@ function webDavUploadError(action: string, status: number) {
   return new BadGatewayException(`WebDAV ${action}失败（HTTP ${status}）${hint ? `：${hint}` : ''}`);
 }
 
+// Body streaming happens outside the fetch try/catch: a reset connection, a proxy timeout or a
+// WebDAV rate limit surfaces here as a raw TypeError/TimeoutError and must stay readable.
+function transferFailure(error: unknown) {
+  if (error instanceof HttpException) return error;
+  const name = error instanceof Error ? error.name : 'UnknownError';
+  const detail = error instanceof Error && error.message ? '：' + error.message : '';
+  return new BadGatewayException('WebDAV 数据传输中断（' + name + detail + '），请检查网络或网盘限流后重试');
+}
+
 export class WebDavClient {
   async test(settings: Pick<StoredWebDavSettings, 'directoryUrl' | 'username'>, password: string) {
     const filename = `linkora-webdav-test-${randomBytes(16).toString('hex')}.txt`;
@@ -193,11 +203,13 @@ export class WebDavClient {
     let size = 0;
     const chunks: Buffer[] = [];
     if (!response.body) throw new BadGatewayException('WebDAV 返回空文件');
-    for await (const chunk of Readable.fromWeb(response.body as never)) {
-      const bytes = Buffer.from(chunk); size += bytes.length;
-      if (size > maximum) throw new BadRequestException('WebDAV 响应过大');
-      chunks.push(bytes);
-    }
+    try {
+      for await (const chunk of Readable.fromWeb(response.body as never)) {
+        const bytes = Buffer.from(chunk); size += bytes.length;
+        if (size > maximum) throw new BadRequestException('WebDAV 响应过大');
+        chunks.push(bytes);
+      }
+    } catch (error) { throw transferFailure(error); }
     return Buffer.concat(chunks).toString('utf8');
   }
 
@@ -220,11 +232,13 @@ export class WebDavClient {
     const hash = createHash('sha256');
     let size = 0;
     try {
-      for await (const chunk of Readable.fromWeb(response.body as never)) {
-        const bytes = Buffer.from(chunk); size += bytes.length;
-        if (size > file.size) throw new BadRequestException('备份文件大小与清单不符');
-        hash.update(bytes); await output.writeFile(bytes);
-      }
+      try {
+        for await (const chunk of Readable.fromWeb(response.body as never)) {
+          const bytes = Buffer.from(chunk); size += bytes.length;
+          if (size > file.size) throw new BadRequestException('备份文件大小与清单不符');
+          hash.update(bytes); await output.writeFile(bytes);
+        }
+      } catch (error) { throw transferFailure(error); }
       if (size !== file.size || hash.digest('hex') !== file.sha256) throw new BadRequestException('备份文件校验失败，当前数据库未更改');
     } finally { await output.close(); }
   }
@@ -374,6 +388,8 @@ export class BackupsService implements OnModuleInit {
       validateManifest(manifestName, manifest);
       await this.webdav.put(settings, password, manifestName, manifestPath);
       return { createdAt, files: [...files.map(file => file.name), manifestName], includesUploads: dto.includeUploads };
+    } catch (error) {
+      throw stateFailure(error, directory || tmpdir());
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
       this.running = false;
