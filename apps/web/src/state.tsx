@@ -7,7 +7,7 @@ import { defaults, flattenCategories, isBookmarkSort, normalizePreferences, type
 import { IconGeneration } from './icon-generation';
 
 export interface ConfirmOptions { title: string; description: string; impact?: Impact; label?: string; danger?: boolean }
-export type ActiveDialog = null | { kind: 'login' | 'account' | 'manager' | 'preferences' } | { kind: 'category'; category?: Category; parentId?: string | null };
+export type ActiveDialog = null | { kind: 'login' | 'account' | 'manager' | 'settings' } | { kind: 'category'; category?: Category; parentId?: string | null };
 const addressModeKey = 'linkora.bookmark.addressMode';
 const categorySortsKey = 'linkora.bookmark.categorySorts';
 
@@ -52,6 +52,7 @@ function useAppState() {
   const navigate = useNavigate();
   const location = useLocation();
   const previousScope = useRef<string | null>(null);
+  const pendingRestoreLogin = useRef(false);
   const identityQuery = useQuery({ queryKey: ['identity'], staleTime: 0, retry: false, queryFn: async ({ signal }) => {
     const next = await api<Identity>('/auth/me', { signal });
     const nextScope = next.owner?.id || 'guest';
@@ -115,7 +116,10 @@ function useAppState() {
     void client.cancelQueries(filter); client.removeQueries(filter);
   }, [client]);
 
-  useEffect(() => { removeOldData(scope); closeAllDialogs(); setIconTask(null); }, [scope, removeOldData, closeAllDialogs]);
+  useEffect(() => {
+    removeOldData(scope); closeAllDialogs(); setIconTask(null);
+    if (scope === 'guest' && pendingRestoreLogin.current) { pendingRestoreLogin.current = false; setDialog({ kind: 'login' }); }
+  }, [scope, removeOldData, closeAllDialogs]);
   const expire = useCallback(() => {
     resetRequests(); previousScope.current = 'guest';
     void client.cancelQueries();
@@ -163,6 +167,16 @@ function useAppState() {
     try { await call('/auth/logout', { method: 'POST' }); expire(); navigate('/home'); toast.success('已退出登录'); }
     catch (error) { if (!(error instanceof StaleSessionError)) toast.error(errorMessage(error)); }
   };
+  const finishRestore = () => {
+    pendingRestoreLogin.current = scope !== 'guest'; expire(); navigate('/home');
+    if (scope === 'guest') setDialog({ kind: 'login' });
+    toast.success('数据已恢复，请使用恢复结果中的账号重新登录');
+  };
+  useEffect(() => {
+    if (!ready || identity.authenticated) return;
+    try { if (sessionStorage.getItem('linkora.setup.login') === '1') { sessionStorage.removeItem('linkora.setup.login'); setDialog({ kind: 'login' }); } }
+    catch { /* Login remains available when session storage is disabled. */ }
+  }, [ready, identity.authenticated]);
   const openLogin = () => setDialog({ kind: 'login' });
   const openCategory = (category?: Category, parentId?: string | null) => {
     if (!identity.authenticated) return openLogin();
@@ -184,7 +198,7 @@ function useAppState() {
   return { identity, identityQuery, scope, ready, call, addressMode, updateAddressMode, categorySorts, rememberCategorySort, iconGeneration, reloadIcons, iconJob: iconJobId ? iconJobQuery.data : undefined,
     iconJobId, startingIcons, startIconRefresh, dismissIconJob: () => setIconTask(null), categoriesQuery, categories: categoriesQuery.data || [],
     flatCategories: flattenCategories(categoriesQuery.data || []), homeQuery, tagsQuery, preferences, preferencesQuery,
-    updatePreferences, refresh, login, logout, dialog, confirmation, setDialog, closeDialog, confirm, openLogin, openCategory, openManager, addBookmark, saveWithPreview };
+    updatePreferences, refresh, login, logout, finishRestore, dialog, confirmation, setDialog, closeDialog, confirm, openLogin, openCategory, openManager, addBookmark, saveWithPreview };
 }
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试';

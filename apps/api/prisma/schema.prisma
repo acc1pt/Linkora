@@ -156,3 +156,13 @@ model UserPreferences {
 
   @@map("user_preferences")
 }
+
+model WebDavSettings {
+  id                 String   @id @default("primary") @db.VarChar(20)
+  directoryUrl       String   @map("directory_url") @db.VarChar(2048)
+  username           String   @db.VarChar(254)
+  passwordCiphertext String   @map("password_ciphertext")
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("webdav_settings")
+}

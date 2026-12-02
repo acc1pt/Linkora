@@ -1,0 +1,79 @@
+name: linkora
+services:
+  prepare:
+    image: node:24.22.2-bookworm-slim
+    restart: 'no'
+    volumes:
+      - database_secret:/state
+    command: [node, -e, "const fs=require('fs'); const p='/state/postgres.password'; if(!fs.existsSync(p)) fs.writeFileSync(p,require('crypto').randomBytes(32).toString('hex'),{flag:'wx',mode:0o444});"]
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_DB: linkora
+      POSTGRES_USER: linkora
+      POSTGRES_PASSWORD_FILE: /run/linkora/postgres.password
+    volumes:
+      - database:/var/lib/postgresql/data
+      - database_secret:/run/linkora:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U linkora -d linkora']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [app]
+  api:
+    image: linkora-api:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_PASSWORD_FILE: /run/linkora/postgres.password
+      SITE_URL: ${SITE_URL:-http://localhost:8080}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      ALLOW_INSECURE_HTTP: ${ALLOW_INSECURE_HTTP:-true}
+      LINKORA_SETUP_TOKEN: ${LINKORA_SETUP_TOKEN:-}
+      WEBDAV_CREDENTIAL_KEY: ${WEBDAV_CREDENTIAL_KEY:-}
+      APP_STATE_DIR: /app/data/backup-control
+      APP_VERSION: ${APP_VERSION:-development}
+      ICON_CACHE_DIR: /app/data/site-icons
+      ICON_UPLOAD_DIR: /app/data/icon-uploads
+    volumes:
+      - app_state:/app/data/backup-control
+      - database_secret:/run/linkora:ro
+      - site_icons:/app/data/site-icons
+      - icon_uploads:/app/data/icon-uploads
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks: [app]
+  web:
+    image: linkora-web:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '${BIND_ADDRESS:-0.0.0.0}:${WEB_PORT:-8080}:80'
+    networks: [app]
+networks:
+  app:
+volumes:
+  database:
+  database_secret:
+  app_state:
+  site_icons:
+  icon_uploads:
