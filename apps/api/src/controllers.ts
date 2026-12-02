@@ -4,7 +4,7 @@ import { Catalog } from './catalog';
 import { ContentMutations } from './mutations';
 import { Database } from './database';
 import { Identity, Public, Viewer } from './auth';
-import { BatchDto, BookmarkDto, BookmarkPatchDto, BookmarkQueryDto, CategoryDto, CategoryPatchDto, CategoryReorderDto, PreferencesDto } from './dto';
+import { BatchDto, BookmarkDto, BookmarkPatchDto, BookmarkQueryDto, BookmarkReorderDto, CategoryDto, CategoryPatchDto, CategoryReorderDto, PreferencesDto } from './dto';
 
 @Global()
 @Module({ providers: [Catalog, ContentMutations], exports: [Catalog, ContentMutations] })
@@ -43,6 +43,9 @@ class BookmarksController {
     return this.mutations.preview(viewer.ownerId!, { kind: 'bookmark', id, data: dto });
   }
   @Patch(':id') update(@Identity() viewer: Viewer, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BookmarkPatchDto) { return this.mutations.updateBookmark(viewer.ownerId!, id, dto); }
+  @Post(':id/reorder') reorder(@Identity() viewer: Viewer, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BookmarkReorderDto) {
+    return this.mutations.reorderBookmark(viewer.ownerId!, id, dto);
+  }
   @Delete(':id') remove(@Identity() viewer: Viewer, @Param('id', ParseUUIDPipe) id: string) { return this.mutations.deleteBookmark(viewer.ownerId!, id); }
   @Post(':id/visits') async visit(@Identity() viewer: Viewer, @Param('id', ParseUUIDPipe) id: string) {
     await this.db.bookmark.update({ where: { ownerId_id: { ownerId: viewer.ownerId!, id } }, data: { visitCount: { increment: 1 }, lastVisitedAt: new Date() } });

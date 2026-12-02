@@ -19,6 +19,39 @@ test.beforeEach(async ({ context }) => {
   });
 });
 
+test('长页面和分类列表滚动时，账号区始终贴住窗口底部', async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1920, height: 1080 });
+  const categories = Array.from({ length: 50 }, (_, index) => ({
+    id: `category-${index}`, name: `分类 ${index + 1}`, path: `分类 ${index + 1}`, count: 1, children: [],
+  }));
+  const items = Array.from({ length: 50 }, (_, index) => ({ ...books[0], id: `scroll-book-${index}` }));
+  await page.route('**/api/v1/categories/tree', route => route.fulfill({ json: categories }));
+  await page.route('**/api/v1/bookmarks?*', route => route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 50 } }));
+  await page.goto('/bookmarks');
+  await expect(page.locator('.bookmark-tile')).toHaveCount(items.length);
+
+  if (isMobile) await page.getByRole('button', { name: '打开分类导航' }).click();
+  const footer = page.locator('.side-bottom');
+  const categoryList = page.locator('.side-scroll');
+  const expectFooterAtBottom = async () => {
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => footer.evaluate(element =>
+      Math.abs(window.innerHeight - element.getBoundingClientRect().bottom))).toBeLessThan(1);
+  };
+  await expectFooterAtBottom();
+  if (!isMobile) {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    await expectFooterAtBottom();
+  }
+
+  await categoryList.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => categoryList.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(categoryList.getByRole('button', { name: /^分类 50/ })).toBeInViewport();
+  await expectFooterAtBottom();
+  await expect(footer.getByRole('button', { name: '登录' })).toBeInViewport({ ratio: 1 });
+});
+
 async function expectBookmarkPopup(page: Page, click: () => Promise<unknown>, expectedUrl = books[0].url) {
   const popupPromise = page.context().waitForEvent('page', { timeout: 4_000 });
   await click();

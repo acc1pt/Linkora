@@ -10,10 +10,10 @@ import { BookmarkIconEditor } from './bookmark-icons';
 
 const sourceOf = (location: Location) => (location.state as { from?: string } | null)?.from || '/bookmarks';
 
-function BookmarkForm({ initial }: { initial?: Bookmark }) {
+function BookmarkForm({ initial, defaultCategoryId }: { initial?: Bookmark; defaultCategoryId: string }) {
   const app = useApp(); const navigate = useNavigate(); const location = useLocation();
   const back = sourceOf(location);
-  const [form, setForm] = useState({ title: initial?.title || '', url: initial?.url || '', url2: initial?.url2 || '', description: initial?.description || '', notes: initial?.notes || '', categoryId: initial?.categoryId || '', tags: initial?.tags.join(', ') || '', isFavorite: initial?.isFavorite || false, isPrivate: initial?.isPrivate || false });
+  const [form, setForm] = useState({ title: initial?.title || '', url: initial?.url || '', url2: initial?.url2 || '', description: initial?.description || '', notes: initial?.notes || '', categoryId: initial ? initial.categoryId ?? '' : defaultCategoryId, tags: initial?.tags.join(', ') || '', isFavorite: initial?.isFavorite || false, isPrivate: initial?.isPrivate || false });
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const category = app.flatCategories.find(item => item.id === form.categoryId);
   const inherited = category?.effectivePrivate || false;
@@ -53,7 +53,11 @@ export function EditorPage() {
   const query = useQuery({ queryKey: ['data', app.scope, 'bookmark', id], enabled: app.ready && app.identity.authenticated && !!id,
     queryFn: ({ signal }) => app.call<Bookmark>(`/bookmarks/${id}`, { signal }) });
   if (!app.identity.authenticated) return <main className="page"><Empty title="登录后管理书签" description="登录你的账号，继续整理全部收藏。"><Button className="primary" onClick={app.openLogin}>登录</Button></Empty></main>;
+  const requestedCategoryId = !id && (location.state as { defaultCategoryId?: string | null } | null)?.defaultCategoryId;
+  const defaultCategoryId = app.flatCategories.find(category => category.id === requestedCategoryId)?.id ?? '';
+  const editorQuery = id ? query : requestedCategoryId ? app.categoriesQuery : undefined;
   return <main className="page"><button className="back" onClick={() => navigate(sourceOf(location), { replace: true })}><Icon name="back" />返回书签库</button>
-    {id && query.isPending ? <Loading /> : id && query.isError ? <QueryError retry={() => void query.refetch()} /> : <BookmarkForm key={id || 'new'} initial={query.data} />}
+    {editorQuery?.isPending ? <Loading /> : editorQuery?.isError ? <QueryError retry={() => void editorQuery.refetch()} />
+      : <BookmarkForm key={id || location.key} initial={query.data} defaultCategoryId={defaultCategoryId} />}
   </main>;
 }
