@@ -19,7 +19,7 @@ class ApiErrorFilter implements ExceptionFilter {
       response.status(status).json({ statusCode: status, message: status === 404 ? '内容不存在' : status === 409 ? '名称重复或仍有引用，请刷新后重试' : '数据库操作失败' });
       return;
     }
-    console.error('请求处理失败', error instanceof Error ? error.name : 'UnknownError');
+    console.error('请求处理失败', error instanceof Error ? error.name + ': ' + error.message : 'UnknownError', error instanceof Error ? error.stack || '' : '');
     response.status(500).json({ statusCode: 500, message: '服务暂时不可用，请稍后重试' });
   }
 }

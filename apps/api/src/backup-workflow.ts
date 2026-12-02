@@ -13,7 +13,7 @@ import { BACKUP_NAME, readArchiveData, readUploadArchive, type ArchiveTable, typ
 import { categoryLayers, columnsAt, convertArchive, type Compatibility } from './backup-compatibility';
 import { extractArchive, replaceDatabase, stageUploads } from './backup-restore';
 import { createRecoveryPoint, listRecoveryPoints, loadRecoveryPoint } from './backup-recovery';
-import { digestToken, publicJob, RestoreState, validToken, type RestoreJob } from './backup-state';
+import { digestToken, publicJob, RestoreState, stateFailure, validToken, type RestoreJob } from './backup-state';
 import { initializeOwner } from './owner-init';
 
 type Credentials = { settings: Pick<StoredWebDavSettings, 'directoryUrl' | 'username'>; password: string };
@@ -34,7 +34,13 @@ export class BackupWorkflow {
     private readonly run: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<void>,
     private readonly postgres: (url: string, output: string) => { args: string[]; env: NodeJS.ProcessEnv }) {}
   private state() {
-    return this.statePromise ||= (async () => { const state = new RestoreState(this.config.stateDir); await state.initialize(); return state; })();
+    // Do not cache a failed initialization: a transient disk or permission problem must be retryable.
+    if (!this.statePromise) {
+      const pending = (async () => { const state = new RestoreState(this.config.stateDir); await state.initialize(); return state; })();
+      this.statePromise = pending;
+      pending.catch(() => { if (this.statePromise === pending) this.statePromise = undefined; });
+    }
+    return this.statePromise;
   }
   initialize() { return this.state(); }
   private assertIdle() { if (this.operation.running) throw new ConflictException('备份或恢复正在进行，请稍后重试'); }
@@ -130,6 +136,8 @@ export class BackupWorkflow {
         for (const [name, content] of readUploadArchive(await readFile(upload))) files.set(name, content);
       }
       return await this.prepare(tables, files, choice.restoreUploads, choice.accountMode || (ownerId ? 'preserve' : 'backup'), manifest.createdAt, ownerId);
+    } catch (error) {
+      throw stateFailure(error, directory || tmpdir());
     } finally { this.operation.running = false; if (directory) await rm(directory, { recursive: true, force: true }); }
   }
   async recoveryPreflight(id: string, ownerId: string | null) {
