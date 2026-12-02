@@ -40,6 +40,10 @@ function CategoryNodes({ nodes, depth = 0, close, dragEnabled, dragBusy, selecte
 
 function CategoryTree({ nodes, close, announce }: { nodes: Category[]; close: () => void; announce: (message: string) => void }) {
   const app = useApp(), queryClient = useQueryClient();
+  // exhaustive-deps 对 app.call(...) 这类成员方法调用会要求把接收者 app 本身作为依赖，
+  // 但 app 是每次渲染新建的对象，加进依赖会让 persistReorder 每次都变、连带下面的
+  // useEffect 反复重挂全局指针事件。call/refresh 是 useCallback、scope 是字符串，解构后即稳定。
+  const { call, refresh, scope } = app;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
@@ -48,21 +52,21 @@ function CategoryTree({ nodes, close, announce }: { nodes: Category[]; close: ()
   const suppressClick = useRef(false);
 
   const persistReorder = useCallback(async (category: Category, targetId: string, position: 'before' | 'after') => {
-    const queryKey = ['data', app.scope, 'categories'];
+    const queryKey = ['data', scope, 'categories'];
     const previous = queryClient.getQueryData<Category[]>(queryKey);
     if (previous) queryClient.setQueryData<Category[]>(queryKey, moveCategoryInTree(previous, category.id, targetId, position));
     setMovingId(category.id);
     announce(`正在保存${category.name}的分组顺序`);
     try {
-      await app.call(`/categories/${category.id}/reorder`, { method: 'POST', body: { targetId, position } });
-      await app.refresh();
+      await call(`/categories/${category.id}/reorder`, { method: 'POST', body: { targetId, position } });
+      await refresh();
       announce(`${category.name}已移动，顺序已保存`);
     } catch (error) {
       if (previous) queryClient.setQueryData(queryKey, previous);
       if (!(error instanceof StaleSessionError)) toast.error(errorMessage(error));
       announce(`${category.name}的顺序保存失败`);
     } finally { setMovingId(null); setDropTarget(null); }
-  }, [app.call, app.refresh, app.scope, announce, queryClient]);
+  }, [call, refresh, scope, announce, queryClient]);
 
   const onDragHandleDown = (category: Category, event: ReactPointerEvent<HTMLButtonElement>) => {
     if (movingId || event.button !== 0) return;

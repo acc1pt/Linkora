@@ -25,11 +25,11 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/linkora_test?schema=public
       SITE_URL: http://127.0.0.1:5173
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v6
         with:
           version: 10.20.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -44,7 +44,7 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm test:e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: browser-results
@@ -53,13 +53,14 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         component: [web, api]
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/Dockerfile.${{ matrix.component }}
@@ -69,16 +70,25 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
   publish:
     needs: [checks, docker-check]
+    # 仅在 push 到 main 或打 vX.Y.Z 标签时发布；PR 只跑检查不发镜像。
+    # ref 的合法性（必须是 main 或稳定版本标签）由 scripts/image-tags.mjs 再校验一次。
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
+    # 同一镜像的发布串行化：连续 push 时两次 publish 会并行，先启动的旧 sha 可能后完成，
+    # 把 :latest 覆盖回旧镜像。group 带 matrix.component，让 web 与 api 之间仍并行，
+    # 只对同一镜像跨 run 串行。cancel-in-progress 保持 false，已开始的发布不中断。
+    concurrency:
+      group: publish-${{ github.ref }}-${{ matrix.component }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         component: [web, api]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Verify publication source
@@ -89,19 +99,35 @@ jobs:
             git fetch origin main --no-tags
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
+          # publish 只跑 node 脚本，不装依赖；setup-node@v5 默认会根据 package.json 的
+          # packageManager 字段自动启用 pnpm 缓存，而这里没有 pnpm，故关闭。
+          package-manager-cache: false
       - id: metadata
         run: node scripts/image-tags.mjs '${{ matrix.component }}'
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      # ghcr.io 偶发 TLS 连接被重置（EOF），单次登录失败会连带取消同矩阵的另一个镜像发布，
+      # 因此这里用 shell 重试 4 次（10s/20s/30s 退避）替代单次 docker/login-action。
+      - name: Log in to GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in 1 2 3 4; do
+            if printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin; then
+              echo "Logged in to ghcr.io on attempt $attempt"
+              exit 0
+            fi
+            delay=$((attempt * 10))
+            echo "::warning::ghcr.io login attempt $attempt/4 failed; retrying in ${delay}s"
+            sleep "$delay"
+          done
+          echo "::error::ghcr.io login failed after 4 attempts"
+          exit 1
+      - uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/Dockerfile.${{ matrix.component }}
