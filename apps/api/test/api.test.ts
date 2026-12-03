@@ -121,6 +121,14 @@ describe('真实 PostgreSQL API 业务边界', () => {
     assert.deepEqual(idsOf(await branch()), [...mixed, appended]);
     await authorized(api().patch(prefix + '/bookmarks/' + added), auth).send({ categoryId: childId }).expect(200);
     assert.deepEqual(idsOf(await list(childId)), [id('react'), added]);
+
+    type Tree = { id: string; manualOrder: boolean; children: Tree[] };
+    const flatten = (nodes: Tree[]): Tree[] => nodes.flatMap(node => [node, ...flatten(node.children)]);
+    const tree = await authorized(api().get(prefix + '/categories/tree'), auth).expect(200);
+    const nodes = flatten(tree.body as Tree[]);
+    assert.equal(nodes.find(node => node.id === categoryId)?.manualOrder, true);
+    assert.equal(nodes.find(node => node.id === childId)?.manualOrder, true);
+    assert.equal(nodes.find(node => node.id === id('back'))?.manualOrder, false);
   });
 
   test('编辑和批量移入追加到目标分类末尾，同分类修改保留位置', async () => {

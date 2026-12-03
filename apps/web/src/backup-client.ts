@@ -12,7 +12,7 @@ export interface Preflight {
 }
 export interface RestoreJob {
   id: string; state: 'running' | 'completed' | 'failed' | 'interrupted'; phase: string; progress: number; updatedAt: string;
-  recoveryId?: string; result?: { email: string; categories: number; bookmarks: number; accountMode: string }; error?: string;
+  recoveryId?: string; result?: { email: string; categories: number; bookmarks: number; accountMode: string; sessionPreserved?: boolean }; error?: string;
 }
 export interface RestoreReceipt extends RestoreJob { token: string }
 const receiptKey = 'linkora.restore.receipt';

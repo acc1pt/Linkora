@@ -22,6 +22,7 @@ interface Prepared {
   id: string; expiresAt: number; ownerId: string | null; revision: number; accountMode: 'preserve' | 'backup';
   tables: Map<string, ArchiveTable>; uploads: Map<string, Buffer>; restoreUploads: boolean;
   compatibility: Compatibility; email: string; categories: number; bookmarks: number; tags: number; createdAt: string;
+  keepSessionTokenHash?: string;
 }
 export class BackupWorkflow {
   private readonly jobs = new Map<string, RestoreJob>();
@@ -114,7 +115,8 @@ export class BackupWorkflow {
       categories: value.categories, bookmarks: value.bookmarks, tags: value.tags, accountMode: choice, restoreUploads, createdAt,
       current: { categories: await this.db.category.count(), bookmarks: await this.db.bookmark.count() },
       warnings: [!restoreUploads ? '上传图标将改为自动获取；分类、书签、标签和偏好设置会恢复。' : '上传图标通过校验后将一并恢复。',
-        '执行前会在当前服务器生成本地恢复点，当前 WebDAV 连接会保留。', choice === 'preserve' ? '保留当前账号和密码，恢复完成后重新登录。' : '恢复完成后使用备份中的账号和密码登录。'] };
+        '执行前会在当前服务器生成本地恢复点，当前 WebDAV 连接会保留。',
+        choice === 'preserve' ? '保留当前账号和密码，恢复后保持登录状态。' : '使用备份中的账号；若与当前账号不同，恢复后需要重新登录。'] };
   }
   async preflight(choice: RestoreChoice, ownerId: string | null) {
     this.assertIdle();
@@ -164,10 +166,12 @@ export class BackupWorkflow {
     this.prepared.delete(id);
     return value;
   }
-  async start(id: string, ownerId: string | null, password: string, confirmation: string, request: Request) {
-    if (confirmation !== '覆盖当前数据') throw new BadRequestException('请输入“覆盖当前数据”确认恢复');
+  async start(id: string, ownerId: string | null, password: string, confirmed: boolean, request: Request, sessionTokenHash?: string) {
+    if (confirmed !== true) throw new BadRequestException('请先确认将覆盖当前数据');
     this.assertIdle(); await this.authorizeExecution(ownerId, password, request); this.assertIdle();
     const prepared = this.take(id, ownerId);
+    // 是否保留会话由恢复后的账号决定：仍是同一账号就无需重新登录，跨账号则必须重登。
+    prepared.keepSessionTokenHash = sessionTokenHash;
     this.operation.running = true;
     try {
       const state = await this.state(), token = randomBytes(32).toString('base64url'), now = new Date().toISOString();
@@ -186,6 +190,7 @@ export class BackupWorkflow {
   }
   private async execute(prepared: Prepared, job: RestoreJob, state: RestoreState) {
     const update = async (phase: string, progress: number) => { Object.assign(job, { phase, progress, updatedAt: new Date().toISOString() }); await state.save(job); };
+    let counts: Awaited<ReturnType<typeof replaceDatabase>> | undefined;
     try {
       await this.exclusive(async () => {
         this.db.restoring = true;
@@ -197,23 +202,29 @@ export class BackupWorkflow {
         await update('正在准备上传图标', 45);
         if (prepared.restoreUploads) await stageUploads(this.uploads.directory, prepared.uploads);
         await update('正在写入数据库', 70);
-        const counts = await replaceDatabase(this.db, prepared.tables, prepared.restoreUploads, { accountMode: prepared.accountMode, expectedOwnerId: prepared.ownerId, expectedRevision: prepared.revision });
-        Object.assign(job, { state: 'completed', result: { ...counts, email: prepared.email, accountMode: prepared.accountMode } });
-        await update('恢复完成，请重新登录', 100);
+        counts = await replaceDatabase(this.db, prepared.tables, prepared.restoreUploads, { accountMode: prepared.accountMode, expectedOwnerId: prepared.ownerId, expectedRevision: prepared.revision, keepSessionTokenHash: prepared.keepSessionTokenHash });
       });
     } catch (error) {
-      if (job.state === 'completed') { job.error = '数据已恢复，但最后的进度记录无法保存，请检查服务器磁盘空间。'; }
-      else {
-        Object.assign(job, { state: 'failed', phase: '恢复未完成', error: error instanceof HttpException ? error.message : '恢复未能完成，请检查站点数据；本地恢复点可用于还原。', updatedAt: new Date().toISOString() });
-        await state.save(job).catch(() => undefined);
-      }
-    } finally { this.db.restoring = false; this.operation.running = false; }
+      Object.assign(job, { state: 'failed', phase: '恢复未完成', error: error instanceof HttpException ? error.message : '恢复未能完成，请检查站点数据；本地恢复点可用于还原。', updatedAt: new Date().toISOString() });
+      await state.save(job).catch(() => undefined);
+      return;
+    } finally {
+      // 数据提交后再解除恢复标记，避免页面在此时刷新拿到 503 而退回未登录状态。
+      this.db.restoring = false; this.operation.running = false;
+    }
+    Object.assign(job, { state: 'completed', result: { ...counts!, email: prepared.email, accountMode: prepared.accountMode } });
+    try { await update('恢复完成', 100); }
+    catch {
+      job.error = '数据已恢复，但最后的进度记录无法保存，请检查服务器磁盘空间。';
+      // 磁盘上仍是 running 时，服务重启会把这次成功的恢复标成「被中断」，与实际结果相反；再写一次终态。
+      await state.save(job).catch(() => undefined);
+    }
   }
-  async legacyRestore(viewer: Viewer, choice: RestoreChoice & { currentPassword: string; confirmation: string }, request: Request) {
-    if (choice.confirmation !== '覆盖当前数据' || !BACKUP_NAME.test(choice.manifestName)) throw new BadRequestException('请正确选择备份并确认覆盖当前数据');
+  async legacyRestore(viewer: Viewer, choice: RestoreChoice & { currentPassword: string; confirmed: boolean }, request: Request) {
+    if (choice.confirmed !== true || !BACKUP_NAME.test(choice.manifestName)) throw new BadRequestException('请正确选择备份并确认覆盖当前数据');
     await this.auth.reauthenticate(viewer.ownerId!, choice.currentPassword, request);
     const preflight = await this.preflight({ ...choice, accountMode: choice.accountMode || 'backup' }, viewer.ownerId!);
-    const receipt = await this.start(preflight.preflightId, viewer.ownerId!, choice.currentPassword, choice.confirmation, request);
+    const receipt = await this.start(preflight.preflightId, viewer.ownerId!, choice.currentPassword, choice.confirmed, request, viewer.tokenHash);
     // Compatibility endpoint for older clients. New clients poll the durable job endpoint.
     let job = await (await this.state()).read(receipt.id);
     while (job.state === 'running') { await new Promise(resolve => setTimeout(resolve, 100)); job = await (await this.state()).read(receipt.id); }

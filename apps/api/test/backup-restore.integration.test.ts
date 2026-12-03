@@ -57,7 +57,7 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     const result = await authorized(api().post(prefix + '/backups'), auth).send({ includeUploads }).expect(201);
     return result.body.files.find((name: string) => name.endsWith('.manifest.json')) as string;
   };
-  const body = (manifestName: string, restoreUploads = false, currentPassword = TEST_PASSWORD) => ({ manifestName, restoreUploads, currentPassword, confirmation: '覆盖当前数据' });
+  const body = (manifestName: string, restoreUploads = false, currentPassword = TEST_PASSWORD) => ({ manifestName, restoreUploads, currentPassword, confirmed: true });
   const dumpTables = async (manifestName: string) => {
     const manifest = JSON.parse(files.get(manifestName)!.toString());
     const dump = join(directory, 'verify.dump'), sql = join(directory, 'verify.sql');
@@ -81,7 +81,7 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
-  test('已有部署可恢复书签、分类、特殊字符、偏好、标签、排序和上传图标，并清除会话、保留 WebDAV', async () => {
+  test('已有部署可恢复书签、分类、特殊字符、偏好、标签、排序和上传图标，并保留当前账号的会话与 WebDAV', async () => {
     const auth = await login(); await configure(auth);
     const notes = '中文\t制表符\n换行\r回车\\反斜杠\n\\.\n\\! touch /tmp/untrusted';
     await db.bookmark.update({ where: { id: fixture.ids.github }, data: { notes } });
@@ -105,10 +105,9 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     assert.equal(await db.bookmarkTag.count(), 5); assert.equal(await db.bookmarkViewOrder.count(), 1);
     assert.equal((await db.userPreferences.findUniqueOrThrow({ where: { userId: fixture.ownerId } })).theme, 'dark');
     assert.deepEqual((await db.userPreferences.findUniqueOrThrow({ where: { userId: fixture.ownerId } })).expandedCategories, [fixture.ids.root]);
-    assert.equal(await db.session.count(), 0); assert.equal(await db.webDavSettings.count(), 1);
+    assert.equal(await db.session.count(), 1); assert.equal(await db.webDavSettings.count(), 1);
     assert.ok((await readFile(imagePath)).equals(originalImage));
-    await authorized(api().get(prefix + '/backups'), auth).expect(401);
-    await login();
+    await authorized(api().get(prefix + '/backups'), auth).expect(200);
   });
 
   test('新部署初始化临时账号后，可恢复云端账号和数据库且无需 CREATEDB 权限', async () => {
@@ -133,10 +132,10 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     const stillLoggedIn = await authorized(api().get(prefix + '/auth/me'), auth).expect(200);
     assert.equal(stillLoggedIn.body.authenticated, true); assert.equal(stillLoggedIn.body.csrfToken, auth.csrf);
     assert.equal(await db.session.count(), 1);
-    await authorized(api().post(prefix + '/backups/restore'), auth).send({ ...body(name), confirmation: 'yes' }).expect(400);
+    await authorized(api().post(prefix + '/backups/restore'), auth).send({ ...body(name), confirmed: false }).expect(400);
     assert.equal(cloudReads, 0); assert.equal(await db.bookmark.count(), 6);
     await authorized(api().post(prefix + '/backups/restore'), auth).send(body(name)).expect(201);
-    assert.equal(await db.bookmark.count(), 6); assert.equal(await db.session.count(), 0);
+    assert.equal(await db.bookmark.count(), 6); assert.equal(await db.session.count(), 1);
   });
 
   test('保存 WebDAV 配置时密码错误保留会话、原配置及继续保存能力', async () => {
@@ -211,18 +210,19 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     const passwordBefore = (await db.user.findFirstOrThrow()).passwordHash;
     const checked = await authorized(api().post(prefix + '/backups/preflight'), currentAuth).send({ manifestName: name, restoreUploads: false, accountMode: 'preserve' }).expect(201);
     assert.equal(checked.body.email, current.email); assert.equal(checked.body.current.bookmarks, 0); assert.equal(checked.body.bookmarks, 6);
-    const failed = await authorized(api().post(prefix + '/backups/restore-jobs'), currentAuth).send({ preflightId: checked.body.preflightId, currentPassword: 'Wrong-password-2026!', confirmation: '覆盖当前数据' }).expect(403);
+    const failed = await authorized(api().post(prefix + '/backups/restore-jobs'), currentAuth).send({ preflightId: checked.body.preflightId, currentPassword: 'Wrong-password-2026!', confirmed: true }).expect(403);
     assert.equal(failed.body.code, 'REAUTHENTICATION_FAILED'); assert.equal(await db.session.count(), 1);
-    const started = await authorized(api().post(prefix + '/backups/restore-jobs'), currentAuth).send({ preflightId: checked.body.preflightId, currentPassword: 'Current-owner-2026!', confirmation: '覆盖当前数据' }).expect(201);
+    const started = await authorized(api().post(prefix + '/backups/restore-jobs'), currentAuth).send({ preflightId: checked.body.preflightId, currentPassword: 'Current-owner-2026!', confirmed: true }).expect(201);
     const completed = await waitForJob(started.body); assert.equal(completed.state, 'completed', completed.error);
     const restoredOwner = await db.user.findFirstOrThrow(); assert.equal(restoredOwner.id, current.id); assert.equal(restoredOwner.email, current.email); assert.equal(restoredOwner.passwordHash, passwordBefore);
     assert.equal(await db.bookmark.count({ where: { ownerId: current.id } }), 6); assert.equal(await db.category.count({ where: { ownerId: current.id } }), 8);
-    assert.equal(await db.userPreferences.count({ where: { userId: current.id } }), 1); assert.equal(await db.session.count(), 0);
+    assert.equal(await db.userPreferences.count({ where: { userId: current.id } }), 1); assert.equal(await db.session.count(), 1);
+    assert.equal(completed.result.sessionPreserved, true);
     const nextAuth = await login(current.email, 'Current-owner-2026!');
     const local = await authorized(api().get(prefix + '/backups/recovery-points'), nextAuth).expect(200);
     assert.ok(local.body.some((point: { id: string }) => point.id === completed.recoveryId));
     const rollback = await authorized(api().post(prefix + '/backups/recovery-points/preflight'), nextAuth).send({ recoveryId: completed.recoveryId }).expect(201);
-    const rollbackStarted = await authorized(api().post(prefix + '/backups/restore-jobs'), nextAuth).send({ preflightId: rollback.body.preflightId, currentPassword: 'Current-owner-2026!', confirmation: '覆盖当前数据' }).expect(201);
+    const rollbackStarted = await authorized(api().post(prefix + '/backups/restore-jobs'), nextAuth).send({ preflightId: rollback.body.preflightId, currentPassword: 'Current-owner-2026!', confirmed: true }).expect(201);
     const rolledBack = await waitForJob(rollbackStarted.body); assert.equal(rolledBack.state, 'completed', rolledBack.error);
     assert.equal(await db.bookmark.count(), 0); assert.equal((await db.user.findFirstOrThrow()).email, current.email);
   });
@@ -236,14 +236,14 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     await setup(api().post(prefix + '/setup/webdav')).send({ directoryUrl: davUrl, username: 'test-user', password: 'test-app-password' }).expect(201);
     const checked = await setup(api().post(prefix + '/setup/preflight')).send({ manifestName: name, restoreUploads: false }).expect(201);
     assert.equal(checked.body.email, TEST_EMAIL); assert.equal(checked.body.current.bookmarks, 0);
-    const started = await setup(api().post(prefix + '/setup/restore-jobs')).send({ preflightId: checked.body.preflightId, confirmation: '覆盖当前数据' }).expect(201);
+    const started = await setup(api().post(prefix + '/setup/restore-jobs')).send({ preflightId: checked.body.preflightId, confirmed: true }).expect(201);
     const completed = await waitForJob(started.body); assert.equal(completed.state, 'completed', completed.error);
     assert.equal(await db.user.count(), 1); assert.equal(await db.bookmark.count(), 6); assert.equal(await db.webDavSettings.count(), 1);
     await setup(api().post(prefix + '/setup/backups')).expect(409);
     const restoredAuth = await login();
     const rollback = await authorized(api().post(prefix + '/backups/recovery-points/preflight'), restoredAuth).send({ recoveryId: completed.recoveryId }).expect(201);
     assert.equal(rollback.body.email, '');
-    const rollbackStarted = await authorized(api().post(prefix + '/backups/restore-jobs'), restoredAuth).send({ preflightId: rollback.body.preflightId, currentPassword: TEST_PASSWORD, confirmation: '覆盖当前数据' }).expect(201);
+    const rollbackStarted = await authorized(api().post(prefix + '/backups/restore-jobs'), restoredAuth).send({ preflightId: rollback.body.preflightId, currentPassword: TEST_PASSWORD, confirmed: true }).expect(201);
     const done = await waitForJob(rollbackStarted.body); assert.equal(done.state, 'completed', done.error); assert.equal(await db.user.count(), 0);
     assert.equal((await api().get(prefix + '/setup/status').expect(200)).body.required, true);
   });
@@ -252,10 +252,10 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     const auth = await login(); await configure(auth); const name = await backup(auth);
     const checked = await authorized(api().post(prefix + '/backups/preflight'), auth).send({ manifestName: name, restoreUploads: false, accountMode: 'preserve' }).expect(201);
     await db.write(fixture.ownerId, tx => tx.bookmark.update({ where: { id: fixture.ids.github }, data: { title: '检查后新修改' } }));
-    const started = await authorized(api().post(prefix + '/backups/restore-jobs'), auth).send({ preflightId: checked.body.preflightId, currentPassword: TEST_PASSWORD, confirmation: '覆盖当前数据' }).expect(201);
+    const started = await authorized(api().post(prefix + '/backups/restore-jobs'), auth).send({ preflightId: checked.body.preflightId, currentPassword: TEST_PASSWORD, confirmed: true }).expect(201);
     const completed = await waitForJob(started.body); assert.equal(completed.state, 'failed'); assert.match(completed.error, /数据已改变/);
     assert.equal((await db.bookmark.findUniqueOrThrow({ where: { id: fixture.ids.github } })).title, '检查后新修改');
-    await authorized(api().post(prefix + '/backups/restore-jobs'), auth).send({ preflightId: checked.body.preflightId, currentPassword: TEST_PASSWORD, confirmation: '覆盖当前数据' }).expect(409);
+    await authorized(api().post(prefix + '/backups/restore-jobs'), auth).send({ preflightId: checked.body.preflightId, currentPassword: TEST_PASSWORD, confirmed: true }).expect(409);
   });
 
   test('已知旧结构可转换后写入，目标迁移记录始终保留', async () => {

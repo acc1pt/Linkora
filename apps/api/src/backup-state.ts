@@ -49,7 +49,7 @@ export interface RestoreJob {
   createdAt: string;
   updatedAt: string;
   recoveryId?: string;
-  result?: { email: string; categories: number; bookmarks: number; accountMode: string };
+  result?: { email: string; categories: number; bookmarks: number; accountMode: string; sessionPreserved?: boolean };
   error?: string;
 }
 export type PublicRestoreJob = Omit<RestoreJob, 'tokenHash'>;

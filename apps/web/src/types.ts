@@ -1,7 +1,7 @@
 export interface Identity { authenticated: boolean; owner?: { id: string; email: string }; csrfToken?: string; defaultSessionDays?: number }
 export interface Category {
   id: string; parentId: string | null; name: string; isPrivate: boolean; effectivePrivate: boolean;
-  inheritedPrivate: boolean; sortOrder: number; path: string; count: number; children: Category[];
+  inheritedPrivate: boolean; sortOrder: number; path: string; count: number; manualOrder: boolean; children: Category[];
 }
 export interface Bookmark {
   id: string; title: string; url: string; url2: string | null; description: string; notes: string; categoryId: string | null;

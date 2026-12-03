@@ -106,7 +106,7 @@ describe('添加书签的默认分类', () => {
   beforeEach(() => {
     authenticated = true;
     const parent: Category = { id: 'dev', name: '开发工具', parentId: null, path: '开发工具', sortOrder: 0, count: 0,
-      isPrivate: false, effectivePrivate: false, inheritedPrivate: false, children: [] };
+      isPrivate: false, effectivePrivate: false, inheritedPrivate: false, manualOrder: false, children: [] };
     parent.children = [{ ...parent, id: 'frontend', name: '前端开发', parentId: parent.id, path: '开发工具 / 前端开发' }];
     categories = [parent];
   });
@@ -151,7 +151,7 @@ describe('分类直属书签手动排序', () => {
   beforeEach(() => {
     authenticated = true;
     categories = [{ id: categoryId, name: '排序分类', parentId: null, path: '排序分类', sortOrder: 0, count: 2,
-      isPrivate: false, effectivePrivate: false, inheritedPrivate: false, children: [] }];
+      isPrivate: false, effectivePrivate: false, inheritedPrivate: false, manualOrder: false, children: [] }];
     books = [{ ...book, categoryId, title: '书签甲' }, { ...book, categoryId, id: 'book-2', title: '书签乙' }];
   });
   it('顶级分类可混排分支内的书签，保存时传入当前页面', async () => {
@@ -210,6 +210,17 @@ describe('分类直属书签手动排序', () => {
     reopened.unmount();
     renderApp(url);
     expect(await screen.findByLabelText('排序')).toHaveValue('newest');
+  });
+  it('分类已有手动顺序时默认使用手动排序，但尊重上次选择', async () => {
+    categories[0].manualOrder = true;
+    const app = renderApp(url);
+    await waitFor(() => expect(screen.getByLabelText('排序')).toHaveValue('custom'));
+    await screen.findByRole('button', { name: '调整顺序' });
+    app.unmount();
+    localStorage.setItem('linkora.bookmark.categorySorts', JSON.stringify({ [categoryId]: 'newest' }));
+    renderApp(url);
+    await waitFor(() => expect(screen.getByLabelText('排序')).toHaveValue('newest'));
+    expect(screen.queryByRole('button', { name: '调整顺序' })).not.toBeInTheDocument();
   });
   it('网址指定的排序优先，但打开链接不会覆盖已记住的排序', async () => {
     localStorage.setItem('linkora.bookmark.categorySorts', JSON.stringify({ [categoryId]: 'custom' }));
@@ -713,7 +724,7 @@ describe('书签地址2与统一切换', () => {
 describe('分类打开全部书签', () => {
   beforeEach(() => {
     categories = [{ id: 'category-1', name: '测试分类', parentId: null, isPrivate: false, effectivePrivate: false,
-      inheritedPrivate: false, sortOrder: 0, path: '测试分类', count: 101, children: [] }];
+      inheritedPrivate: false, sortOrder: 0, path: '测试分类', count: 101, manualOrder: false, children: [] }];
     books = Array.from({ length: 101 }, (_, i) => ({ ...book, id: `book-${i}`, title: `书签 ${i}`, url: `https://example.test/${i}`, url2: i % 2 === 0 ? `https://alternate.test/${i}` : null, categoryId: 'category-1' }));
   });
 

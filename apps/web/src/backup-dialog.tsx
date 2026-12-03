@@ -35,7 +35,7 @@ export function BackupSettings({ onBusyChange, onDirtyChange }: { onBusyChange?:
     catch (cause) { if (!(cause instanceof StaleSessionError)) setError(errorMessage(cause)); }
     finally { setCreating(false); }
   };
-  const done = (success: boolean) => { if (success) app.finishRestore(); };
+  const done = (success: boolean, sessionPreserved = false) => { if (success) app.finishRestore(sessionPreserved); };
   const tabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = event.key === 'ArrowRight' ? (index + 1) % modes.length : event.key === 'ArrowLeft' ? (index + modes.length - 1) % modes.length : event.key === 'Home' ? 0 : event.key === 'End' ? modes.length - 1 : null;
     if (next === null || busy) return;

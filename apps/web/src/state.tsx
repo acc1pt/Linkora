@@ -192,10 +192,20 @@ function useAppState() {
     try { await call('/auth/logout', { method: 'POST' }); expire(); navigate('/home'); toast.success('已退出登录'); }
     catch (error) { if (!(error instanceof StaleSessionError)) toast.error(errorMessage(error)); }
   };
-  const finishRestore = () => {
-    pendingRestoreLogin.current = scope !== 'guest'; expire(); navigate('/home');
-    if (scope === 'guest') setDialog({ kind: 'login' });
-    toast.success('数据已恢复，请使用恢复结果中的账号重新登录');
+  const finishRestore = (sessionPreserved: boolean) => {
+    resetRequests();
+    if (!sessionPreserved) {
+      pendingRestoreLogin.current = scope !== 'guest';
+      expire(); navigate('/home');
+      if (scope === 'guest') setDialog({ kind: 'login' });
+      toast.success('数据已恢复，请使用恢复结果中的账号重新登录');
+      return;
+    }
+    setDialog(null);
+    void client.invalidateQueries();
+    void refetchIdentity();
+    navigate('/bookmarks');
+    toast.success('数据已恢复');
   };
   useEffect(() => {
     if (!ready || identity.authenticated) return;

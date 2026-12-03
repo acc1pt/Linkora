@@ -9,7 +9,7 @@ import { categoryLayers, columnsAt, convertArchive, KNOWN_MIGRATIONS, migrationC
 import { readArchiveData, validateManifest, type ArchiveTable } from '../src/backup-format';
 import { digestToken, persistentSecret, publicJob, RestoreState, validToken, type RestoreJob } from '../src/backup-state';
 
-async function migrations(version = 9) {
+async function migrations(version: number = KNOWN_MIGRATIONS.length) {
   return Promise.all(KNOWN_MIGRATIONS.slice(0, version).map(async name => ({ migration_name: name, checksum: [...await migrationChecksums(name)][0], finished_at: '2026-12-02', rolled_back_at: null })));
 }
 async function archive(version: number) {
@@ -38,22 +38,22 @@ test('最早版本数据补齐显示、备用网址、图标与排序字段，�
 
 test('已知版本的每个完整迁移前缀都能升级到当前结构', async () => {
   const current = await migrations();
-  for (let version = 1; version <= 9; version++) {
+  for (let version = 1; version <= KNOWN_MIGRATIONS.length; version++) {
     const result = await convertArchive(await archive(version), current);
-    assert.equal(result.compatibility.kind, version === 9 ? 'same' : 'upgrade');
+    assert.equal(result.compatibility.kind, version === KNOWN_MIGRATIONS.length ? 'same' : 'upgrade');
     assert.deepEqual(result.tables.get('bookmarks')!.columns.sort(), ['id', 'owner_id', 'category_id', 'title', 'url', 'url2', 'description', 'notes', 'is_private', 'is_favorite', 'sort_order', 'visit_count', 'last_visited_at', 'created_at', 'updated_at'].sort());
   }
 });
 
 test('较新、分叉、篡改和未完成迁移给出处理提示', async () => {
-  const current = await migrations(), newer = await archive(9);
+  const current = await migrations(), newer = await archive(KNOWN_MIGRATIONS.length);
   newer.get('_prisma_migrations')!.rows.push({ migration_name: '202701010001_future', checksum: 'a'.repeat(64), finished_at: '2027-01-01', rolled_back_at: null });
   await assert.rejects(convertArchive(newer, current), /请先升级/);
   const changed = await archive(6); changed.get('_prisma_migrations')!.rows[2].checksum = 'a'.repeat(64);
   await assert.rejects(convertArchive(changed, current), /未知或修改过/);
   const missing = await archive(6); missing.get('_prisma_migrations')!.rows.splice(2, 1);
   await assert.rejects(convertArchive(missing, current), /未知或修改过/);
-  const unfinished = await archive(9); unfinished.get('_prisma_migrations')!.rows.push({ migration_name: 'unfinished', checksum: 'b'.repeat(64), finished_at: null, rolled_back_at: null });
+  const unfinished = await archive(KNOWN_MIGRATIONS.length); unfinished.get('_prisma_migrations')!.rows.push({ migration_name: 'unfinished', checksum: 'b'.repeat(64), finished_at: null, rolled_back_at: null });
   await assert.rejects(convertArchive(unfinished, current), /迁移未完成/);
 });
 

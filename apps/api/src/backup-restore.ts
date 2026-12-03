@@ -50,7 +50,11 @@ async function insertRows(tx: Transaction, schema: string, table: string, data: 
   }
 }
 
-export interface RestoreOptions { accountMode?: 'preserve' | 'backup'; expectedRevision?: number; expectedOwnerId?: string | null }
+export interface RestoreOptions {
+  accountMode?: 'preserve' | 'backup'; expectedRevision?: number; expectedOwnerId?: string | null;
+  // 恢复会清空会话表，保留发起恢复的这条会话可避免恢复后重新登录。
+  keepSessionTokenHash?: string;
+}
 export async function replaceDatabase(db: Database, tables: Map<string, ArchiveTable>, restoreUploads: boolean, options: RestoreOptions = {}) {
   return db.$transaction(async tx => {
     const [lock] = await tx.$queryRaw<{ acquired: boolean }[]>`SELECT pg_try_advisory_xact_lock(1279872594, 1) AS acquired`;
@@ -60,6 +64,9 @@ export async function replaceDatabase(db: Database, tables: Map<string, ArchiveT
     if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new BadRequestException('当前数据库 schema 不支持网页恢复');
     const qualified = [...RESTORE_TABLES, 'sessions'].map(table => '"' + schema + '"."' + table + '"').join(', ');
     await tx.$executeRawUnsafe('LOCK TABLE ' + qualified + ' IN ACCESS EXCLUSIVE MODE');
+    const kept = options.keepSessionTokenHash ? (await tx.$queryRawUnsafe<Record<string, string | null>[]>(
+      'SELECT token_hash, user_id::text AS user_id, csrf_token, expires_at::text AS expires_at FROM "' + schema + '"."sessions" WHERE token_hash = $1',
+      options.keepSessionTokenHash))[0] : undefined;
     const migrations = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT migration_name, checksum, finished_at::text, rolled_back_at::text FROM "' + schema + '"."_prisma_migrations"');
     tables = (await convertArchive(tables, migrations)).tables;
     const [owner] = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT id::text, singleton::text, email, password_hash, content_revision::text, created_at::text FROM "' + schema + '"."users"');
@@ -89,6 +96,13 @@ export async function replaceDatabase(db: Database, tables: Map<string, ArchiveT
         await insertRows(tx, schema, table, data);
       }
     }
-    return { categories: tables.get('categories')!.rows.length, bookmarks: tables.get('bookmarks')!.rows.length };
+    const restoredOwnerId = tables.get('users')!.rows[0]?.id;
+    // 只有恢复后仍是同一个账号时才保留会话；跨账号恢复必须重新登录。
+    const sessionPreserved = Boolean(kept && restoredOwnerId && kept.user_id === restoredOwnerId);
+    if (sessionPreserved) {
+      await tx.$executeRawUnsafe('INSERT INTO "' + schema + '"."sessions" (token_hash, user_id, csrf_token, expires_at) VALUES ($1, $2::uuid, $3, $4::timestamptz)',
+        kept!.token_hash, restoredOwnerId, kept!.csrf_token, kept!.expires_at);
+    }
+    return { categories: tables.get('categories')!.rows.length, bookmarks: tables.get('bookmarks')!.rows.length, sessionPreserved };
   }, { timeout: 120_000, maxWait: 15_000 });
 }

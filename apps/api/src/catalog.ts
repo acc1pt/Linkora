@@ -7,7 +7,7 @@ import { BookmarkQueryDto } from './dto';
 export interface Scope { ownerId: string | null; includePrivate: boolean }
 export interface CategoryView {
   id: string; parentId: string | null; name: string; isPrivate: boolean; effectivePrivate: boolean;
-  inheritedPrivate: boolean; sortOrder: number; path: string; count: number; children: CategoryView[];
+  inheritedPrivate: boolean; sortOrder: number; path: string; count: number; manualOrder: boolean; children: CategoryView[];
 }
 export interface BookmarkView {
   id: string; categoryId: string | null; title: string; url: string; url2: string | null; description: string; notes: string;
@@ -77,6 +77,7 @@ export class Catalog {
     const rows = await tx.$queryRaw<Omit<CategoryView, 'children'>[]>(Prisma.sql`${this.scopes(scope)}
       SELECT c.id, c.parent_id AS "parentId", c.name, c.is_private AS "isPrivate", c.sort_order AS "sortOrder",
         c.effective_private AS "effectivePrivate", c.inherited_private AS "inheritedPrivate", c.category_path AS path,
+        EXISTS (SELECT 1 FROM bookmark_view_orders o WHERE o.owner_id = c.owner_id AND o.view_category_id = c.id) AS "manualOrder",
         (SELECT COUNT(*)::int FROM bookmark_scope b WHERE c.id = ANY(b.category_ids)
           AND (${scope.includePrivate} OR NOT b.effective_private)) AS count
       FROM category_scope c WHERE (${scope.includePrivate} OR NOT c.effective_private)

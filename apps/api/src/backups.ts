@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, Body, Controller, Get, HttpException, Injectable, Module, OnModuleInit, Param, Post, Put, Req, Res, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Body, Controller, Get, HttpException, Injectable, Module, OnModuleInit, Param, Post, Put, Req, ServiceUnavailableException } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { Equals, IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUrl, MaxLength, MinLength, ValidateIf } from 'class-validator';
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { open } from 'node:fs/promises';
-import type { Request, Response } from 'express';
+import type { Request } from 'express';
 import { AuthModule, AuthService, ControlAccess, Identity, type Viewer } from './auth';
 import { AppConfig } from './config';
 import { Database } from './database';
@@ -51,14 +51,28 @@ export class BackupPreflightDto {
   @ApiProperty() @IsBoolean() restoreUploads!: boolean;
   @ApiProperty({ required: false, enum: ['preserve', 'backup'] }) @IsOptional() @IsIn(['preserve', 'backup']) accountMode?: 'preserve' | 'backup';
 }
+// 旧版客户端提交 confirmation: '覆盖当前数据'，新版改为勾选 confirmed: true。
+// 两个字段都保留，升级后仍停留在旧页面的浏览器不会因为字段缺失而恢复失败。
+export const RESTORE_CONFIRMATION = '覆盖当前数据';
+const CONFIRM_MESSAGE = '请先确认将覆盖当前数据';
+export const restoreConfirmed = (value: { confirmed?: unknown; confirmation?: unknown }) =>
+  value.confirmed === true || value.confirmation === RESTORE_CONFIRMATION;
 export class BackupRestoreDto extends BackupPreflightDto {
   @ApiProperty({ maxLength: 1024 }) @IsString() @MinLength(1) @MaxLength(1024) currentPassword!: string;
-  @ApiProperty({ enum: ['覆盖当前数据'] }) @Equals('覆盖当前数据', { message: '请输入“覆盖当前数据”确认恢复' }) confirmation!: string;
+  @ApiProperty({ type: Boolean, required: false, description: '勾选“我已了解恢复会覆盖当前数据”后为 true' })
+  @ValidateIf(object => object.confirmation === undefined)
+  @Equals(true, { message: CONFIRM_MESSAGE }) confirmed?: boolean;
+  @ApiProperty({ required: false, deprecated: true, enum: [RESTORE_CONFIRMATION], description: '旧版客户端的文字确认，仅用于兼容' })
+  @IsOptional() @IsString() @Equals(RESTORE_CONFIRMATION, { message: CONFIRM_MESSAGE }) confirmation?: string;
 }
 export class RestoreJobDto {
   @ApiProperty() @IsString() @MinLength(48) @MaxLength(48) preflightId!: string;
   @ApiProperty({ maxLength: 1024, required: false }) @IsOptional() @IsString() @MaxLength(1024) currentPassword?: string;
-  @ApiProperty({ enum: ['覆盖当前数据'] }) @Equals('覆盖当前数据') confirmation!: string;
+  @ApiProperty({ type: Boolean, required: false, description: '勾选“我已了解恢复会覆盖当前数据”后为 true' })
+  @ValidateIf(object => object.confirmation === undefined)
+  @Equals(true, { message: CONFIRM_MESSAGE }) confirmed?: boolean;
+  @ApiProperty({ required: false, deprecated: true, enum: [RESTORE_CONFIRMATION], description: '旧版客户端的文字确认，仅用于兼容' })
+  @IsOptional() @IsString() @Equals(RESTORE_CONFIRMATION, { message: CONFIRM_MESSAGE }) confirmation?: string;
 }
 export class RecoveryPreflightDto { @ApiProperty() @IsString() @MinLength(32) @MaxLength(32) recoveryId!: string; }
 export class SetupWebDavDto {
@@ -428,21 +442,21 @@ export class BackupsService implements OnModuleInit {
     return { backups: backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt)), skipped, limited: names.length > 100 };
   }
 
-  restore(viewer: Viewer, dto: BackupRestoreDto, request: Request) { return this.workflow.legacyRestore(viewer, dto, request); }
+  restore(viewer: Viewer, dto: BackupRestoreDto, request: Request) {
+    return this.workflow.legacyRestore(viewer, { ...dto, confirmed: restoreConfirmed(dto) }, request);
+  }
 }
 
 @Controller('backups')
 class BackupsController {
-  constructor(private readonly backups: BackupsService, private readonly config: AppConfig) {}
+  constructor(private readonly backups: BackupsService) {}
   @Get() list() { return this.backups.listBackups(); }
-  @Post('restore') async restore(@Identity() viewer: Viewer, @Body() dto: BackupRestoreDto, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
-    const result = await this.backups.restore(viewer, dto, request);
-    response.clearCookie(this.config.cookieName, this.config.cookieOptionsFor(request));
-    return result;
+  @Post('restore') restore(@Identity() viewer: Viewer, @Body() dto: BackupRestoreDto, @Req() request: Request) {
+    return this.backups.restore(viewer, dto, request);
   }
   @Post('preflight') preflight(@Identity() viewer: Viewer, @Body() dto: BackupPreflightDto) { return this.backups.workflow.preflight(dto, viewer.ownerId!); }
   @Post('restore-jobs') start(@Identity() viewer: Viewer, @Body() dto: RestoreJobDto, @Req() request: Request) {
-    return this.backups.workflow.start(dto.preflightId, viewer.ownerId!, dto.currentPassword || '', dto.confirmation, request);
+    return this.backups.workflow.start(dto.preflightId, viewer.ownerId!, dto.currentPassword || '', restoreConfirmed(dto), request, viewer.tokenHash);
   }
   @ControlAccess() @Get('jobs/:id') job(@Param('id') id: string, @Req() request: Request) { return this.backups.workflow.job(id, request.get('x-restore-token') || ''); }
   @Get('recovery-points') recoveries() { return this.backups.workflow.recoveries(); }
@@ -466,7 +480,7 @@ class SetupController {
   @Post('preflight') async preflight(@Body() dto: BackupPreflightDto, @Req() request: Request) {
     await this.backups.workflow.authorizeSetup(request); return this.backups.workflow.preflight({ ...dto, accountMode: 'backup' }, null);
   }
-  @Post('restore-jobs') start(@Body() dto: RestoreJobDto, @Req() request: Request) { return this.backups.workflow.start(dto.preflightId, null, '', dto.confirmation, request); }
+  @Post('restore-jobs') start(@Body() dto: RestoreJobDto, @Req() request: Request) { return this.backups.workflow.start(dto.preflightId, null, '', restoreConfirmed(dto), request); }
   @Post('recovery-points') async recoveries(@Req() request: Request) { await this.backups.workflow.authorizeSetup(request); return this.backups.workflow.recoveries(); }
   @Post('recovery-points/preflight') async recovery(@Body() dto: RecoveryPreflightDto, @Req() request: Request) {
     await this.backups.workflow.authorizeSetup(request); return this.backups.workflow.recoveryPreflight(dto.recoveryId, null);

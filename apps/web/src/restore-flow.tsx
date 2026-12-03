@@ -4,7 +4,7 @@ import { StaleSessionError } from './api';
 import { rememberReceipt, sizeLabel, type BackupCall, type BackupList, type Preflight, type RecoveryPoint, type RestoreReceipt } from './backup-client';
 import { RestoreProgress } from './restore-progress';
 
-export function RestoreFlow({ call, fresh = false, local = false, onDone, onBusyChange }: { call: BackupCall; fresh?: boolean; local?: boolean; onDone: (success: boolean) => void; onBusyChange?: (busy: boolean) => void }) {
+export function RestoreFlow({ call, fresh = false, local = false, onDone, onBusyChange }: { call: BackupCall; fresh?: boolean; local?: boolean; onDone: (success: boolean, sessionPreserved?: boolean) => void; onBusyChange?: (busy: boolean) => void }) {
   const prefix = fresh ? '/setup' : '/backups', uid = useId();
   const [list, setList] = useState<BackupList | null>(null), [points, setPoints] = useState<RecoveryPoint[] | null>(null);
   const [selected, setSelected] = useState(''), [icons, setIcons] = useState(false), [account, setAccount] = useState<'preserve' | 'backup'>(fresh ? 'backup' : 'preserve');
@@ -37,12 +37,14 @@ export function RestoreFlow({ call, fresh = false, local = false, onDone, onBusy
     event.preventDefault(); if (!preview) return;
     const fields = new FormData(event.currentTarget); setBusy(true); setError('');
     try {
-      const next = await call<RestoreReceipt>(prefix + '/restore-jobs', { method: 'POST', body: { preflightId: preview.preflightId, confirmation: String(fields.get('confirmation')), ...(fresh ? {} : { currentPassword: String(fields.get('currentPassword')) }) } });
+      // 确认状态来自勾选框本身，而不是硬编码 true；服务端仍会校验该字段。
+      const confirmed = fields.get('confirmed') === 'on';
+      const next = await call<RestoreReceipt>(prefix + '/restore-jobs', { method: 'POST', body: { preflightId: preview.preflightId, confirmed, ...(fresh ? {} : { currentPassword: String(fields.get('currentPassword')) }) } });
       rememberReceipt(next); setReceipt(next);
     } catch (cause) { fail(cause); }
     finally { setBusy(false); }
   };
-  if (receipt) return <RestoreProgress receipt={receipt} onDone={success => { setReceipt(null); setPreview(null); onDone(success); }} />;
+  if (receipt) return <RestoreProgress receipt={receipt} onDone={(success, sessionPreserved) => { setReceipt(null); setPreview(null); onDone(success, sessionPreserved); }} />;
   return <section className="restore-flow">
     <p className="modal-info">{local ? '本地恢复点在每次恢复前自动保存，包含当时的账号、数据和上传图标。还原前也会生成新的恢复点。' : fresh ? '连接原来的 WebDAV 目录，检查备份后即可恢复，无需手动操作数据库。' : '使用已保存的 WebDAV 连接。先检查备份及版本，再确认覆盖；执行前自动保存本地恢复点。'}</p>
     {error && <p role="alert" className="modal-error">{error}</p>}
@@ -71,7 +73,7 @@ export function RestoreFlow({ call, fresh = false, local = false, onDone, onBusy
           <ul className="backup-notes">{preview.warnings.map(message => <li key={message}>{message}</li>)}</ul>
           <fieldset disabled={busy} className="backup-fields">
             {!fresh && <div className="field"><label htmlFor={uid + '-password'}>验证当前 Linkora 密码</label><input id={uid + '-password'} name="currentPassword" type="password" required maxLength={1024} autoComplete="current-password" /></div>}
-            <div className="field"><label htmlFor={uid + '-confirmation'}>输入“覆盖当前数据”确认</label><input id={uid + '-confirmation'} name="confirmation" required pattern="覆盖当前数据" autoComplete="off" /><small>检查结果 15 分钟内有效；期间若修改了数据，需要重新检查。</small></div>
+            <label className="check-card"><input type="checkbox" name="confirmed" required aria-label="我已了解恢复会覆盖当前数据" /><span><strong>我已了解恢复会覆盖当前数据</strong><small>检查结果 15 分钟内有效；期间若修改了数据，需要重新检查。</small></span></label>
           </fieldset>
           <div className="modal-footer"><Button className="danger" type="submit" disabled={busy}>{busy ? '正在提交…' : '确认恢复并覆盖'}</Button></div>
         </form>}

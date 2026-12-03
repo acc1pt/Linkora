@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Request } from 'express';
 import { ARCHIVE_TABLES, decodeCopyValue, manifestNames, readArchiveData, readUploadArchive, validateManifest } from '../src/backup-format';
-import { BackupRestoreDto, BackupsService, WebDavClient } from '../src/backups';
+import { BackupRestoreDto, BackupsService, RestoreJobDto, WebDavClient, restoreConfirmed } from '../src/backups';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import type { Database } from '../src/database';
@@ -67,14 +67,29 @@ test('下载校验拦截被截断或篡改的备份', async () => {
   } finally { globalThis.fetch = originalFetch; await rm(directory, { recursive: true, force: true }); }
 });
 
-test('恢复 DTO 和服务要求覆盖确认及当前密码，验证失败不读取 WebDAV', async () => {
-  const dto = { manifestName: name, restoreUploads: false, currentPassword: 'current-password', confirmation: '覆盖当前数据' };
+test('恢复 DTO 和服务要求勾选覆盖确认及当前密码，验证失败不读取 WebDAV', async () => {
+  const dto = { manifestName: name, restoreUploads: false, currentPassword: 'current-password', confirmed: true };
   assert.deepEqual(validateSync(plainToInstance(BackupRestoreDto, dto)), []);
-  assert.ok(validateSync(plainToInstance(BackupRestoreDto, { ...dto, confirmation: 'yes' })).length);
+  assert.ok(validateSync(plainToInstance(BackupRestoreDto, { ...dto, confirmed: false })).length);
+  assert.ok(validateSync(plainToInstance(BackupRestoreDto, { manifestName: name, restoreUploads: false, currentPassword: 'current-password' })).length);
   const db = { webDavSettings: { findUnique: async () => { throw new Error('must not query cloud credentials'); } } } as unknown as Database;
   const service = new BackupsService(db, {} as AppConfig, { reauthenticate: async () => { throw new ForbiddenException(); } } as unknown as AuthService, {} as IconUploads);
   await assert.rejects(service.restore({ ownerId: 'owner' }, dto, {} as Request), ForbiddenException);
-  await assert.rejects(service.restore({ ownerId: 'owner' }, { ...dto, confirmation: 'yes' }, {} as Request), BadRequestException);
+  await assert.rejects(service.restore({ ownerId: 'owner' }, { ...dto, confirmed: false }, {} as Request), BadRequestException);
+});
+
+test('旧版客户端的文字确认仍被接受，错误文字与缺失确认都被拒绝', async () => {
+  const legacy = { manifestName: name, restoreUploads: false, currentPassword: 'current-password', confirmation: '覆盖当前数据' };
+  assert.deepEqual(validateSync(plainToInstance(BackupRestoreDto, legacy)), []);
+  assert.equal(restoreConfirmed(legacy), true);
+  assert.equal(restoreConfirmed({ confirmed: true }), true);
+  assert.equal(restoreConfirmed({ confirmed: false }), false);
+  assert.equal(restoreConfirmed({}), false);
+  assert.ok(validateSync(plainToInstance(BackupRestoreDto, { ...legacy, confirmation: 'yes' })).length);
+  const job = { preflightId: 'a'.repeat(48) };
+  assert.deepEqual(validateSync(plainToInstance(RestoreJobDto, { ...job, confirmed: true })), []);
+  assert.deepEqual(validateSync(plainToInstance(RestoreJobDto, { ...job, confirmation: '覆盖当前数据' })), []);
+  assert.ok(validateSync(plainToInstance(RestoreJobDto, job)).length);
 });
 
 function tarFile(name: string, type = '0', content = Buffer.from('RIFF0000WEBP')) {

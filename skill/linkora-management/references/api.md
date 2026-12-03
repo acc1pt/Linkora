@@ -20,13 +20,15 @@
 |---|---|
 | `GET /health` | 应用及数据库就绪；验证环境额外含 `verification:true` |
 | `GET /home` | 全部星标书签（单次最多 200 条）与授权统计 |
-| `GET /categories/tree` | 分类树、路径、计数与继承私密状态 |
+| `GET /categories/tree` | 分类树、路径、计数与继承私密状态；`manualOrder` 表示该分类页面是否已保存过手动顺序 |
 | `GET /bookmarks` | 分页组合查询 |
 | `GET /bookmarks/:id` | 单条详情 |
 | `GET /tags` | 当前身份可见标签 |
 | `GET /preferences` | 所有者偏好 |
 
-列表参数：`categoryId`、`includeDescendants=true`、`keyword`（最多 500 字符）、`tagIds`（逗号分隔 UUID）、`favorite=true|false`、`privacy=all|private|public`、`sort=newest|oldest|title|frequent`、`page=1`、`pageSize=50`（最多 100）。多标签全部匹配。响应为 `{items,total,page,pageSize}`，遍历时按页读取，不把第一页当全库。
+列表参数：`categoryId`、`includeDescendants=true`、`keyword`（最多 500 字符）、`tagIds`（逗号分隔 UUID）、`favorite=true|false`、`privacy=all|private|public`、`sort=newest|oldest|title|frequent|custom`、`page=1`、`pageSize=50`（最多 100）。多标签全部匹配。响应为 `{items,total,page,pageSize}`，遍历时按页读取，不把第一页当全库。
+
+`sort=custom` 是分类页保存的手动顺序，必须同时带 `categoryId`（只传 `sort=custom` 会返回 400）；未指定 `sort` 时默认 `newest`，但分类已有手动顺序时网页端会默认使用 `custom`。
 
 查询词需要 URL 编码，可通过 Python `urllib.parse.urlencode` 构造路径，避免把中文、`&` 等直接拼进查询参数。访客返回的数量、标签和搜索结果都已授权过滤；私密 ID 与未知 ID 都返回 404。
 
