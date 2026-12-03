@@ -21,6 +21,7 @@ let iconConfig: BookmarkIconConfig;
 let refreshJobState = 'completed';
 let orderRevision = 11;
 let staleOrder = false;
+let syncState: 'ok' | 'off' | 'error' = 'ok';
 
 function renderApp(path = '/bookmarks') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -29,7 +30,7 @@ function renderApp(path = '/bookmarks') {
 
 beforeEach(() => {
   localStorage.clear(); authenticated = false; failPreferences = false; categories = []; books = [book];
-  orderRevision = 11; staleOrder = false;
+  orderRevision = 11; staleOrder = false; syncState = 'ok';
   serverPreferences = { ...defaults, defaultView: 'list' };
   iconConfig = { source: 'auto', version: null, dashboardId: null, iconifyId: null, uploaded: false }; refreshJobState = 'completed';
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -38,6 +39,12 @@ beforeEach(() => {
     const page = Number(url.searchParams.get('page') || 1), pageSize = Number(url.searchParams.get('pageSize') || 50);
     const detail = books.find(item => path === `/bookmarks/${item.id}`);
     if (path === '/backups/webdav') return Response.json({ configured: true, directoryUrl: 'https://cloud.example.test/dav/linkora', username: 'owner' });
+    if (path === '/backups/sync-status') {
+      if (syncState === 'error') return Response.json({ message: '无法读取备份目录' }, { status: 503 });
+      return Response.json(syncState === 'off'
+        ? { configured: false, backupCount: 0, lastBackupAt: null, directoryUrl: '' }
+        : { configured: true, backupCount: 2, lastBackupAt: new Date(Date.now() - 120_000).toISOString(), directoryUrl: 'https://cloud.example.test/dav/linkora' });
+    }
     if (path === '/preferences') {
       if (init?.method === 'PATCH' && !failPreferences) Object.assign(serverPreferences, JSON.parse(init.body as string));
       return Response.json(serverPreferences, { status: init?.method === 'PATCH' && failPreferences ? 503 : 200 });
@@ -88,7 +95,7 @@ beforeEach(() => {
     const data = path === '/auth/me' ? (authenticated ? { authenticated: true, owner: { id: 'owner-1', email: 'owner@example.test' } } : { authenticated: false })
       : path === '/auth/logout' ? (authenticated = false, {})
       : path === '/categories/tree' ? categories : path === '/tags' ? []
-      : path === '/home' ? { frequent: books.filter(item => item.isFavorite).slice(0, 10), recent: books.slice(0, 7), counts: { bookmarks: books.length, categories: 0, favorites: 0 } }
+      : path === '/home' ? { favorites: books.filter(item => item.isFavorite), counts: { bookmarks: books.length, categories: 0, favorites: books.filter(item => item.isFavorite).length } }
       : { items: books.slice((page - 1) * pageSize, page * pageSize), total: books.length, page, pageSize };
     return Response.json(data);
   }));
@@ -124,9 +131,17 @@ describe('添加书签的默认分类', () => {
     await userEvent.type(screen.getByLabelText(/书签名称/), '分类测试书签');
     await userEvent.type(screen.getByLabelText(/网站地址/), 'https://example.test/category');
     await userEvent.click(screen.getByRole('button', { name: '保存书签' }));
-    await screen.findByRole('heading', { name: '书签详情 / 编辑' });
+    await screen.findByRole('heading', { name: expected === 'frontend' ? '前端开发' : '全部书签' });
     const request = vi.mocked(fetch).mock.calls.find(([url, init]) => url === '/api/v1/bookmarks' && init?.method === 'POST');
     expect(JSON.parse(request![1]!.body as string)).toMatchObject({ categoryId: expected });
+    // 保存到子分类后，侧栏要自动展开它的父分类，否则看不到书签落在哪。
+    if (expected) {
+      expect(await screen.findByRole('button', { name: '折叠开发工具' })).toBeInTheDocument();
+      expect(serverPreferences.expandedCategories).toEqual(['dev']);
+    } else {
+      expect(serverPreferences.expandedCategories).toEqual([]);
+      expect(screen.getByRole('button', { name: '展开开发工具' })).toBeInTheDocument();
+    }
   });
 });
 
@@ -412,7 +427,7 @@ describe('书签图标管理界面', () => {
     vi.mocked(fetch).mockImplementation((input, init) => String(input).includes('/icon-refresh-jobs/') ? new Promise(resolve => { finish = resolve; }) : previous(input, init));
     renderApp(); await userEvent.click(await screen.findByRole('button', { name: '刷新全库图标' }));
     await screen.findByText('正在刷新自动图标'); await waitFor(() => expect(finish).toBeDefined());
-    await userEvent.click(screen.getByRole('button', { name: '已登录' }));
+    await userEvent.click(screen.getByRole('button', { name: '账号菜单' }));
     await userEvent.click(screen.getByRole('button', { name: '退出登录' }));
     finish(Response.json({ id: 'job-one', state: 'completed', results: [{ title: '不能泄漏的私密结果' }] }));
     await waitFor(() => expect(screen.queryByLabelText('图标刷新进度')).not.toBeInTheDocument());
@@ -538,10 +553,10 @@ describe('书签视图的浏览器记忆', () => {
     await screen.findByRole('button', { name: '紧凑列表' });
     await userEvent.click(screen.getByRole('button', { name: '紧凑列表' }));
     authenticated = true; window.dispatchEvent(new Event('focus'));
-    await screen.findByRole('button', { name: '已登录' });
+    await screen.findByRole('button', { name: '账号菜单' });
     await waitFor(() => expect(document.querySelector('.bookmark-row')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: '紧凑卡片' }));
-    await userEvent.click(screen.getByRole('button', { name: '已登录' }));
+    await userEvent.click(screen.getByRole('button', { name: '账号菜单' }));
     await userEvent.click(screen.getByRole('button', { name: '退出登录' }));
     await userEvent.click(screen.getByRole('button', { name: /^全部书签/ }));
     await waitFor(() => expect(document.querySelector('.bookmark-tile')).toBeInTheDocument());
@@ -602,7 +617,7 @@ describe('书签地址2与统一切换', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: '访问地址' }), 'url2');
     await userEvent.click(screen.getByRole('button', { name: '导航首页' }));
     const homeLinks = await screen.findAllByRole('link', { name: /双地址书签/ });
-    expect(homeLinks).toHaveLength(2);
+    expect(homeLinks).toHaveLength(1);
     for (const link of homeLinks) {
       expect(link).toHaveAttribute('href', 'https://alternate.test/path');
       expect(link).toHaveTextContent('alternate.test');
@@ -616,7 +631,7 @@ describe('书签地址2与统一切换', () => {
     renderApp();
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: '访问地址' }), 'url2');
     authenticated = true; window.dispatchEvent(new Event('focus'));
-    await userEvent.click(await screen.findByRole('button', { name: '已登录' }));
+    await userEvent.click(await screen.findByRole('button', { name: '账号菜单' }));
     await userEvent.click(screen.getByRole('button', { name: '退出登录' }));
     await userEvent.click(screen.getByRole('button', { name: /^全部书签/ }));
     expect(await screen.findByRole('combobox', { name: '访问地址' })).toHaveValue('url2');
@@ -644,10 +659,10 @@ describe('书签地址2与统一切换', () => {
     expect(input).not.toBeRequired();
     if (url2) await userEvent.type(input, url2);
     await userEvent.click(screen.getByRole('button', { name: '保存书签' }));
-    await screen.findByRole('heading', { name: '书签详情 / 编辑' });
+    await screen.findByRole('heading', { name: '全部书签' });
     const request = vi.mocked(fetch).mock.calls.find(call => call[0] === '/api/v1/bookmarks' && call[1]?.method === 'POST')!;
     expect(JSON.parse(request[1]!.body as string)).toMatchObject({ url: 'https://new-primary.test/', url2: url2 || null });
-    expect(screen.getByLabelText('地址2（可选）')).toHaveValue(url2);
+    expect(books.find(item => item.id === 'created-book')!.url2).toBe(url2 || null);
   });
 
   it('编辑页使用已保存的地址2，清空保存后自动回退', async () => {
@@ -659,10 +674,9 @@ describe('书签地址2与统一切换', () => {
     await userEvent.clear(input);
     expect(screen.getByRole('link', { name: '访问网站' })).toHaveAttribute('href', 'https://alternate.test/path');
     await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
-    await waitFor(() => expect(screen.getByRole('link', { name: '访问网站' })).toHaveAttribute('href', book.url));
+    await screen.findByRole('heading', { name: '全部书签' });
     expect(books[0].url2).toBeNull();
     expect(localStorage.getItem('linkora.bookmark.addressMode')).toBe('url2');
-    await userEvent.click(screen.getByRole('button', { name: '返回书签库' }));
     expect(await screen.findByRole('link', { name: '双地址书签' })).toHaveAttribute('href', book.url);
   });
 
@@ -804,13 +818,12 @@ describe('删除书签', () => {
     expect(books.map(item => item.id)).toEqual(action === '删除' ? ['book-2'] : ['book-1', 'book-2']);
   });
 
-  it('编辑页保存后仍记住来源筛选页', async () => {
+  it('编辑页保存后回到书签列表', async () => {
     renderApp('/bookmarks?keyword=测试&sort=title');
     await userEvent.click(await screen.findByRole('link', { name: '编辑 测试书签' }));
     await userEvent.click(await screen.findByRole('button', { name: '保存修改' }));
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input, init]) => init?.method === 'PATCH' && String(input) === `/api/v1/bookmarks/${book.id}`)).toBe(true));
-    await userEvent.click(screen.getByRole('button', { name: '返回书签库' }));
-    await expectFilteredList();
+    await screen.findByRole('heading', { name: '全部书签' });
   });
 
   it('删掉末页最后一条后回到上一页', async () => {
@@ -915,6 +928,97 @@ describe('设置导航与操作保护', () => {
     expect(screen.getByRole('dialog', { name: '设置' })).toBeInTheDocument();
     complete(Response.json({ createdAt: new Date().toISOString(), includesUploads: false }));
     await screen.findByText('备份完成');
-    expect(screen.getByRole('button', { name: '关闭弹窗' })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: '关闭弹窗' })).toBeEnabled());
+  });
+});
+
+describe('导航首页与 WebDAV 同步状态', () => {
+  const quickTitles = () => [...document.querySelectorAll('.quick-grid .quick-item strong')].map(node => node.textContent?.trim());
+  beforeEach(() => {
+    authenticated = true;
+    books = [
+      { ...book, id: 'a', title: '甲站', isFavorite: true },
+      { ...book, id: 'b', title: '乙站', isFavorite: true },
+      { ...book, id: 'c', title: '丙站', isFavorite: true },
+    ];
+  });
+
+  it('只保留常用书签，收藏概览收成一行，并显示 WebDAV 同步状态', async () => {
+    renderApp('/home');
+    expect(await screen.findByRole('heading', { name: '常用书签' })).toBeInTheDocument();
+    expect(screen.queryByText('最近收藏')).not.toBeInTheDocument();
+    expect(screen.queryByText(/数字空间/)).not.toBeInTheDocument();
+    const stats = screen.getByRole('region', { name: '收藏概览' });
+    expect(stats.querySelectorAll('strong')).toHaveLength(4);
+    expect(stats).toHaveTextContent('全部书签');
+    const sync = await screen.findByRole('button', { name: /已同步 · WebDAV/ });
+    expect(sync).toHaveTextContent('最近同步于 2 分钟前');
+    expect(sync).toHaveTextContent(/数据版本 \d{4}\.\d{2}\.\d{2}/);
+    await userEvent.click(sync);
+    expect(await screen.findByRole('button', { name: '立即备份' })).toBeEnabled();
+  });
+
+  it('常用书签支持手动排序，顺序写入账号偏好', async () => {
+    const app = renderApp('/home');
+    await screen.findByRole('heading', { name: '常用书签' });
+    expect(quickTitles()).toEqual(['甲站', '乙站', '丙站']);
+    await userEvent.click(screen.getByRole('button', { name: '排序' }));
+    screen.getByRole('button', { name: '拖动 甲站' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(quickTitles()).toEqual(['乙站', '甲站', '丙站']);
+    await waitFor(() => expect(serverPreferences.quickOrder).toEqual(['b', 'a', 'c']));
+    const patch = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith('/preferences') && init?.method === 'PATCH').at(-1);
+    expect(JSON.parse(patch![1]!.body as string)).toEqual({ quickOrder: ['b', 'a', 'c'] });
+    app.unmount(); renderApp('/home');
+    await screen.findByRole('heading', { name: '常用书签' });
+    await waitFor(() => expect(quickTitles()).toEqual(['乙站', '甲站', '丙站']));
+    await userEvent.click(screen.getByRole('button', { name: '排序' }));
+    await userEvent.click(screen.getByRole('button', { name: '恢复默认顺序' }));
+    await waitFor(() => expect(serverPreferences.quickOrder).toEqual([]));
+    expect(quickTitles()).toEqual(['甲站', '乙站', '丙站']);
+  });
+
+  it('连续移动按顺序保存，最终顺序以最后一次为准', async () => {
+    renderApp('/home');
+    await screen.findByRole('heading', { name: '常用书签' });
+    await userEvent.click(screen.getByRole('button', { name: '排序' }));
+    screen.getByRole('button', { name: '拖动 甲站' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(quickTitles()).toEqual(['乙站', '甲站', '丙站']);
+    screen.getByRole('button', { name: '拖动 甲站' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(quickTitles()).toEqual(['乙站', '丙站', '甲站']);
+    await waitFor(() => expect(serverPreferences.quickOrder).toEqual(['b', 'c', 'a']));
+  });
+
+  it('排序保存失败时恢复原顺序', async () => {
+    renderApp('/home');
+    await screen.findByRole('heading', { name: '常用书签' });
+    await userEvent.click(screen.getByRole('button', { name: '排序' }));
+    failPreferences = true;
+    screen.getByRole('button', { name: '拖动 甲站' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await waitFor(() => expect(quickTitles()).toEqual(['甲站', '乙站', '丙站']));
+    expect(serverPreferences.quickOrder).toEqual([]);
+  });
+
+  it('访客首页只显示三项统计，没有排序入口', async () => {
+    authenticated = false;
+    renderApp('/home');
+    await screen.findByRole('heading', { name: '常用书签' });
+    const stats = screen.getByRole('region', { name: '收藏概览' });
+    expect(stats.querySelectorAll('strong')).toHaveLength(3);
+    expect(stats).not.toHaveTextContent('私密书签');
+    expect(screen.queryByRole('button', { name: '排序' })).not.toBeInTheDocument();
+  });
+
+  it('未连接与读取失败时同步卡给出对应状态', async () => {
+    authenticated = true; syncState = 'off';
+    const view = renderApp('/home');
+    expect(await screen.findByRole('button', { name: /未连接 · WebDAV/ })).toBeInTheDocument();
+    view.unmount();
+    syncState = 'error';
+    renderApp('/home');
+    expect(await screen.findByRole('button', { name: /同步异常 · WebDAV/ }, { timeout: 4000 })).toBeInTheDocument();
   });
 });

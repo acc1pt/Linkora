@@ -95,7 +95,7 @@ export class BackupWorkflow {
     const converted = await convertArchive(tables, await this.migrations());
     this.validateRelations(converted.tables);
     const liveColumns = await this.db.$queryRaw<{ table_name: string; column_name: string }[]>`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`;
-    for (const [name, columns] of Object.entries(columnsAt(9))) {
+    for (const [name, columns] of Object.entries(columnsAt())) {
       if (liveColumns.filter(column => column.table_name === name).map(column => column.column_name).sort().join(',') !== [...columns].sort().join(',')) throw new BadRequestException('当前数据库结构与程序不一致，请先检查部署迁移状态');
     }
     if (restoreUploads) for (const row of converted.tables.get('bookmark_icons')!.rows) {

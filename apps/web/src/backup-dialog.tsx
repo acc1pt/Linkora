@@ -31,7 +31,7 @@ export function BackupSettings({ onBusyChange, onDirtyChange }: { onBusyChange?:
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load, loadRevision]);
   const backup = async () => {
     setCreating(true); setError(''); setResult(null); setMessage('');
-    try { setResult(await call('/backups', { method: 'POST', body: { includeUploads } })); }
+    try { setResult(await call('/backups', { method: 'POST', body: { includeUploads } })); app.refreshSyncStatus(); }
     catch (cause) { if (!(cause instanceof StaleSessionError)) setError(errorMessage(cause)); }
     finally { setCreating(false); }
   };

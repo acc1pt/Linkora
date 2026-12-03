@@ -1,0 +1,40 @@
+/* 侧栏 · WebDAV 同步状态（账号行上方） */
+.vault-control {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 11px 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--sub);
+  color: var(--text);
+  text-align: left;
+}
+.vault-control:hover { border-color: #bcb5ee; background: var(--hover); }
+.vault-badge {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--wash);
+  color: var(--primary);
+}
+.vault-badge svg { width: 14px; height: 14px; }
+.sync-lines { display: block; min-width: 0; flex: 1; }
+.vault-label { display: flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 700; letter-spacing: -.1px; }
+.vault-sub { display: block; font-size: 9.5px; line-height: 1.5; color: var(--muted); margin-top: 2px; }
+.vault-chevron { width: 12px; height: 12px; color: var(--faint); margin-top: 6px; flex-shrink: 0; }
+.sync-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+.sync-ok .sync-dot { background: #34a17a; box-shadow: 0 0 0 3px #34a17a1f; }
+.sync-ok .vault-badge { background: #e8f6ef; color: #2c8f6b; }
+.sync-loading .sync-dot { background: var(--primary); animation: sync-pulse 1.2s ease-in-out infinite; }
+.sync-error { border-color: #ecc6cd; }
+.sync-error .sync-dot { background: #d35e69; }
+.sync-error .vault-badge { background: #fdeef0; color: #c2495a; }
+html[data-theme=dark] .sync-ok .vault-badge { background: #1f3b32; color: #6ed3a9; }
+html[data-theme=dark] .sync-error { border-color: #5b3540; }
+html[data-theme=dark] .sync-error .vault-badge { background: #3a2429; color: #f19aa6; }
+@keyframes sync-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }

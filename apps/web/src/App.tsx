@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { StaleSessionError } from './api';
-import { Button, Empty, Icon, Loading, PrivateMark, QueryError, SearchInput, Section, SiteIcon } from './components';
+import { useOrderDrag } from './bookmark-ordering';
+import { Button, Icon, Loading, PrivateMark, QueryError, SearchInput, SiteIcon } from './components';
 import { APP_NAME, REPOSITORY_URL } from './constants';
 import { Dialogs } from './dialogs';
 import { IconRefreshNotice } from './icon-refresh';
 import { EditorPage } from './editor';
 import { LibraryPage, VisitLink } from './library';
+import { arrangeQuick, moveQuick } from './quick-order';
 import { errorMessage, useApp } from './state';
+import { SyncStatusCard } from './sync-status';
 import { moveItem } from './ordering';
 import { domain, engines, engineUrl, resolveBookmarkUrl, workspaceLinks, type Category } from './types';
 
@@ -165,21 +168,51 @@ function CategoryTree({ nodes, close, announce }: { nodes: Category[]; close: ()
 }
 
 function HomePage() {
-  const app = useApp(); const [keyword, setKeyword] = useState('');
+  const app = useApp(); const [keyword, setKeyword] = useState(''), [sorting, setSorting] = useState(false);
+  const home = app.homeQuery.data;
+  const { quickOrder } = app.preferences;
+  const quick = useMemo(() => arrangeQuick(home?.favorites ?? [], quickOrder), [home?.favorites, quickOrder]);
+  // 键盘连续移动时，事件可能落在同一帧里，用 ref 取最新顺序避免基于过期数组计算。
+  const quickRef = useRef(quick);
+  useLayoutEffect(() => { quickRef.current = quick; }, [quick]);
+  const saveQuickOrder = (next: string[]) => void app.updatePreferences({ quickOrder: next });
+  const reorder = (id: string, targetId: string, position: 'before' | 'after') => {
+    const list = quickRef.current;
+    saveQuickOrder(moveQuick(list, list.map(book => book.id), id, targetId, position));
+  };
+  const canSort = app.identity.authenticated && quick.length > 1;
+  const drag = useOrderDrag(`${app.scope}:home-quick`, sorting && canSort, (id, target) => reorder(id, target.id, target.position));
+  useEffect(() => { if (!canSort) setSorting(false); }, [canSort]);
   const submit = (event: FormEvent) => {
     event.preventDefault(); const url = engineUrl(app.preferences.defaultEngine, keyword);
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
-  const home = app.homeQuery.data;
-  return <main className="page"><div className="home-head"><div><div className="hello">✦ {app.identity.authenticated ? '欢迎回来，所有收藏已就绪' : `欢迎体验 ${APP_NAME}`}</div><h1>你的数字空间，<span>一目了然。</span></h1></div><div className="page-ops">{app.identity.authenticated ? <>
-    <Button onClick={() => app.openCategory()}><Icon name="folderPlus" />新建分类</Button><Button className="primary" onClick={app.addBookmark}><Icon name="plus" />添加书签</Button>
-  </> : <Button onClick={app.openLogin}><Icon name="unlock" />登录查看全部</Button>}</div></div>
-    <section className="search-hero"><div className="search-inner"><h2>想找什么？从这里开始搜索。</h2><p>Google、必应、百度、DuckDuckGo 与 GitHub 搜索自由切换。</p><div className="engine-tabs">{engines.map(engine => <button key={engine.id} className={`engine-tab ${engine.id === app.preferences.defaultEngine ? 'selected' : ''}`} onClick={() => void app.updatePreferences({ defaultEngine: engine.id })}><span className="engine-dot" style={{ '--engine-color': engine.color } as CSSProperties} />{engine.name}</button>)}</div>
-      <form className="engine-search" onSubmit={submit}><Icon name="search" /><input aria-label="外部搜索关键词" placeholder={app.preferences.defaultEngine === 'github' ? '搜索 GitHub 仓库…' : '输入关键词，开始搜索…'} value={keyword} onChange={event => setKeyword(event.target.value)} required /><button type="submit">搜索 <Icon name="arrow" /></button></form><div className="search-tip">Enter 搜索 · 在新标签页打开结果</div></div></section>
-    {app.homeQuery.isPending ? <Loading /> : app.homeQuery.isError ? <QueryError retry={() => void app.homeQuery.refetch()} /> : home && <>
-      <section className="home-block"><Section title="常用快捷方式" detail={`${home.frequent.length} 个星标书签`} /><div className="quick-grid">{home.frequent.length ? home.frequent.map(book => <VisitLink book={book} className="quick-item" key={book.id}><SiteIcon title={book.title} url={book.url} bookmarkId={book.id} /><span className="wrap"><strong>{book.title} <PrivateMark value={book.effectivePrivate} /></strong><small>{domain(resolveBookmarkUrl(book, app.addressMode))}</small></span></VisitLink>) : <div className="home-empty"><Icon name="star" /><span>星标收藏会出现在这里，常用网址一步直达。</span></div>}</div></section>
-      <div className="home-bottom"><section><Section title="最近收藏" detail="新添加的链接" /><div className="panel recent-list">{home.recent.length ? home.recent.map(book => <VisitLink book={book} className="recent-row" key={book.id}><SiteIcon title={book.title} url={book.url} bookmarkId={book.id} /><span className="recent-name"><strong className="truncate">{book.title} <PrivateMark value={book.effectivePrivate} /></strong><small className="truncate">{domain(resolveBookmarkUrl(book, app.addressMode))}</small></span><span className="recent-cat truncate">{book.categoryPath}</span><Icon name="external" /></VisitLink>) : <Empty title="给你的数字空间添一条收藏" description="让有价值的网站，在需要的时候随手可得。"><Button className="primary" onClick={app.addBookmark}><Icon name="plus" />添加书签</Button></Empty>}</div></section>
-        <section><Section title="收藏概览" detail="当前可见的工作空间" /><div className="panel mini-stats"><div className="stat-counters"><div><strong>{home.counts.bookmarks}</strong><small>全部书签</small></div><div><strong>{home.counts.categories}</strong><small>分类与子分类</small></div><div><strong>{home.counts.favorites}</strong><small>星标收藏</small></div><div><strong>{home.counts.private ?? '—'}</strong><small>私密书签</small></div></div><div className="stat-foot"><Icon name="shield" />{app.identity.authenticated ? '全部收藏已随账号登录展示' : '私密收藏仅在登录后可见'}</div></div></section></div>
+  const counts = home?.counts;
+  return <main className="page home-page"><h1 className="sr-only">导航首页</h1>
+    <section className="search-panel"><div className="engine-tabs" aria-label="搜索引擎">{engines.map(engine => <button type="button" key={engine.id} aria-pressed={engine.id === app.preferences.defaultEngine} className={`engine-tab ${engine.id === app.preferences.defaultEngine ? 'selected' : ''}`} onClick={() => { if (engine.id !== app.preferences.defaultEngine) void app.updatePreferences({ defaultEngine: engine.id }); }}><span className="engine-dot" style={{ '--engine-color': engine.color } as CSSProperties} />{engine.name}</button>)}</div>
+      <form className="engine-search" onSubmit={submit}><Icon name="search" /><input aria-label="外部搜索关键词" placeholder={app.preferences.defaultEngine === 'github' ? '搜索 GitHub 仓库…' : '搜索网页或关键词…'} value={keyword} onChange={event => setKeyword(event.target.value)} required /><button type="submit">搜索 <Icon name="arrow" /></button></form></section>
+    {app.homeQuery.isPending ? <Loading /> : app.homeQuery.isError ? <QueryError retry={() => void app.homeQuery.refetch()} /> : <>
+      <section className="home-block"><div className="home-section-head"><h2>常用书签</h2><div className="home-section-ops">
+        {canSort && <Button className={sorting ? 'soft' : ''} aria-pressed={sorting} onClick={() => setSorting(!sorting)}><Icon name={sorting ? 'check' : 'move'} />{sorting ? '完成排序' : '排序'}</Button>}
+        {app.identity.authenticated ? <><Button onClick={() => app.openCategory()}><Icon name="folderPlus" />新建分类</Button><Button className="primary" onClick={app.addBookmark}><Icon name="plus" />添加书签</Button></> : <Button onClick={app.openLogin}><Icon name="unlock" />登录查看全部</Button>}</div></div>
+        {sorting && <div className="home-sort-bar"><p className="home-sort-note" role="status">拖动卡片调整顺序，也可以聚焦手柄后按方向键移动，顺序会保存到账号，只影响首页展示。</p><button type="button" className="home-sort-reset" onClick={() => { saveQuickOrder([]); setSorting(false); }}>恢复默认顺序</button></div>}
+        <div className={`quick-grid ${sorting ? 'is-sorting' : ''}`} data-order-list={sorting ? '' : undefined}>{quick.length ? quick.map(book => {
+          const body = <><SiteIcon title={book.title} url={book.url} bookmarkId={book.id} /><span className="wrap"><strong title={book.title}>{book.title} <PrivateMark value={book.effectivePrivate} /></strong><small>{domain(resolveBookmarkUrl(book, app.addressMode))}</small></span></>;
+          if (!sorting) return <VisitLink book={book} className="quick-item" key={book.id}>{body}</VisitLink>;
+          const handle = drag.handleProps(book.id);
+          const step = (offset: number) => {
+            const list = quickRef.current;
+            const from = list.findIndex(item => item.id === book.id);
+            const target = list[from + offset];
+            if (target) reorder(book.id, target.id, offset < 0 ? 'before' : 'after');
+          };
+          return <div className="quick-item is-sorting" key={book.id} {...drag.rowProps(book.id)}>{body}
+            <button type="button" className="quick-handle" title="拖动调整顺序，或按方向键移动" aria-label={`拖动 ${book.title}`} {...handle}
+              onKeyDown={event => { handle.onKeyDown(event); if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { event.preventDefault(); step(-1); } else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); step(1); } }}><Icon name="drag" /></button>
+          </div>;
+        }) : <div className="home-empty"><Icon name="star" /><span>{app.identity.authenticated ? '把书签设为星标，就会全部出现在这里。' : '登录后查看你的星标书签。'}</span></div>}</div>
+        {counts && quick.length < counts.favorites && <p className="home-note">共 {counts.favorites} 个星标书签，首页显示前 {quick.length} 个，可在「全部书签」中查看其余内容。</p>}</section>
+      <section className={`home-stats ${app.identity.authenticated ? '' : 'is-guest'}`} aria-label="收藏概览"><span><strong>{counts?.bookmarks ?? '—'}</strong><small>全部书签</small></span><span><strong>{counts?.categories ?? '—'}</strong><small>分类与子分类</small></span><span><strong>{counts?.favorites ?? '—'}</strong><small>星标收藏</small></span>{app.identity.authenticated && <span><strong>{counts?.private ?? '—'}</strong><small>私密书签</small></span>}</section>
     </>}
   </main>;
 }
@@ -189,9 +222,19 @@ export default function App() {
   const [mobile, setMobile] = useState(false);
   const [categoryAnnouncement, setCategoryAnnouncement] = useState('');
   const pendingSearchFocus = useRef(false);
+  const searchTimer = useRef<number | null>(null);
   const home = location.pathname === '/home';
   const editor = location.pathname.includes('/edit') || location.pathname === '/bookmarks/new';
   const pageName = home ? '导航首页' : editor ? '书签编辑' : '书签管理';
+  // 顶栏搜索：输入停顿后再跳转，已在书签页时替换历史项，避免逐字产生大量返回记录。
+  const queueSearch = (value: string) => {
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    searchTimer.current = window.setTimeout(() => {
+      searchTimer.current = null;
+      navigate('/bookmarks?keyword=' + encodeURIComponent(value), { replace: window.location.pathname === '/bookmarks' });
+    }, 250);
+  };
+  useEffect(() => () => { if (searchTimer.current !== null) window.clearTimeout(searchTimer.current); }, []);
   useEffect(() => { document.title = `${pageName} · ${APP_NAME}`; }, [pageName]);
   useEffect(() => { setMobile(false); }, [location.pathname, app.scope]);
   useEffect(() => {
@@ -223,10 +266,9 @@ export default function App() {
     <Link className="brand" to="/home" onClick={() => setMobile(false)}><span className="brand-icon"><Icon name="bookmark" /></span><span><div className="brand-name">Link<em>ora</em></div><div className="brand-caption">YOUR DIGITAL LIBRARY</div></span></Link>
     <div className="side-scroll">{app.preferences.showWorkspace && workspace.length > 0 && <><div className="side-caption">工作空间</div><nav aria-label="工作空间">{workspace.map(item => <button key={item.id} className={`side-link ${activeWorkspace[item.id] ? 'active' : ''}`} onClick={() => go(item.path)}><Icon name={item.icon} />{item.name}{item.id !== 'home' && <span className="count">{workspaceCounts[item.id] ?? ''}</span>}</button>)}</nav></>}
       <div className="side-caption"><span>多级分类</span><span><button title="新增分类" aria-label="新增分类" onClick={() => app.openCategory()}><Icon name="plus" /></button><button title="管理分类" aria-label="管理分类" onClick={app.openManager}><Icon name="settings" /></button></span></div>
-      {app.identity.authenticated && app.categories.length > 0 && <p className="sidebar-sort-hint">长按分组手柄选中，拖到同级位置排序。按 Esc 取消。</p>}
       <nav aria-label="多级分类树">{app.categoriesQuery.isPending ? <p className="sidebar-hint">正在加载分类…</p> : app.categoriesQuery.isError ? <button className="side-link" onClick={() => void app.categoriesQuery.refetch()}>重新加载分类</button> : app.categories.length ? <CategoryTree nodes={app.categories} close={() => setMobile(false)} announce={setCategoryAnnouncement} /> : <p className="sidebar-hint">还没有公开分类</p>}</nav><span className="sr-only" aria-live="polite">{categoryAnnouncement}</span></div>
-    <div className="side-bottom"><div className="account-banner"><Icon name={app.identity.authenticated ? 'shield' : 'lock'} /><span>{app.identity.authenticated ? '已登录 · 私密内容正常显示' : '访客模式 · 私密内容不展示'}</span></div><div className="side-user"><span className="side-avatar">{app.identity.authenticated ? APP_NAME[0] : '访'}</span><span className="account-text"><strong>{app.identity.owner?.email || '访客浏览'}</strong><small>{app.identity.authenticated ? '你的个人收藏空间' : '登录后查看所有书签'}</small></span><button className="icon-btn" aria-label={app.identity.authenticated ? '账号菜单' : '登录'} onClick={() => app.identity.authenticated ? app.setDialog({ kind: 'account' }) : app.openLogin()}><Icon name={app.identity.authenticated ? 'more' : 'unlock'} /></button></div></div>
-  </aside><div className="content"><header className="topbar"><div className="breadcrumb"><button className="icon-btn mobile-menu" aria-label="打开分类导航" onClick={() => setMobile(true)}><Icon name="menu" /></button><span>工作空间</span><Icon name="right" /><strong>{pageName}</strong></div><div className="top-actions"><label className="top-search"><Icon name="search" /><SearchInput id="top-search" aria-label="全局搜索书签" placeholder="搜索书签…" value={params.get('keyword') || ''} onValueChange={value => navigate('/bookmarks?keyword=' + encodeURIComponent(value))} /><kbd>⌘ K</kbd></label><a className="btn soft" href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer" aria-label="项目源码（GitHub）" title={`查看 ${APP_NAME} 源码`}><Icon name="github" /><span>项目源码</span></a><button className="btn soft settings-trigger" aria-label="设置" title="设置" onClick={() => app.setDialog({ kind: 'settings' })}><Icon name="settings" /><span>设置</span></button><button className="icon-btn" aria-label="切换主题" onClick={() => void app.updatePreferences({ theme: app.preferences.theme === 'light' ? 'dark' : 'light' })}><Icon name={app.preferences.theme === 'light' ? 'moon' : 'sun'} /></button>{app.identity.authenticated ? <button className="account-pill" onClick={() => app.setDialog({ kind: 'account' })}><Icon name="shield" />已登录</button> : <button className="top-add" onClick={app.openLogin}><Icon name="unlock" />登录</button>}</div></header>
+    {app.identity.authenticated && <div className="side-bottom"><SyncStatusCard /></div>}
+  </aside><div className="content"><header className="topbar"><div className="breadcrumb"><button className="icon-btn mobile-menu" aria-label="打开分类导航" onClick={() => setMobile(true)}><Icon name="menu" /></button><span>工作空间</span><Icon name="right" /><strong>{pageName}</strong></div><div className="top-actions"><label className="top-search"><Icon name="search" /><SearchInput id="top-search" aria-label="全局搜索书签" placeholder="搜索书签…" value={params.get('keyword') || ''} onValueChange={queueSearch} /><kbd>⌘ K</kbd></label><a className="btn soft" href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer" aria-label="项目源码（GitHub）" title={`查看 ${APP_NAME} 源码`}><Icon name="github" /><span>项目源码</span></a><button className="btn soft settings-trigger" aria-label="设置" title="设置" onClick={() => app.setDialog({ kind: 'settings' })}><Icon name="settings" /><span>设置</span></button><button className="icon-btn" aria-label="切换主题" onClick={() => void app.updatePreferences({ theme: app.preferences.theme === 'light' ? 'dark' : 'light' })}><Icon name={app.preferences.theme === 'light' ? 'moon' : 'sun'} /></button>{app.identity.authenticated ? <button className="top-account" aria-label="账号菜单" title={app.identity.owner?.email || '账号'} onClick={() => app.setDialog({ kind: 'account' })}><span className="top-avatar" aria-hidden="true">{APP_NAME[0]}</span><span className="top-account-text"><strong>{app.identity.owner?.email}</strong></span><Icon name="down" className="top-account-more" /></button> : <button className="top-add" onClick={app.openLogin}><Icon name="unlock" />登录</button>}</div></header>
     <IconRefreshNotice /><div key={app.scope}><Routes><Route path="/home" element={<HomePage />} /><Route path="/bookmarks" element={<LibraryPage />} /><Route path="/bookmarks/new" element={<EditorPage />} /><Route path="/bookmarks/:id/edit" element={<EditorPage />} /><Route path="*" element={<Navigate to="/home" replace />} /></Routes></div>
   </div></div><Dialogs /></>;
 }

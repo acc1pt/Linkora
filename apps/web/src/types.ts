@@ -21,7 +21,7 @@ export interface IconRefreshJob {
   totalOrigins: number; processedOrigins: number; page: number; pageSize: number;
   results: { id: string; title: string; status: 'success' | 'failed' | 'skipped'; reason: 'success' | 'failed' | 'manual' | 'blocked' | 'changed' }[];
 }
-export interface Home { frequent: Bookmark[]; recent: Bookmark[]; counts: { bookmarks: number; categories: number; favorites: number; private?: number } }
+export interface Home { favorites: Bookmark[]; counts: { bookmarks: number; categories: number; favorites: number; private?: number } }
 export const workspaceLinks = [
   { id: 'home', name: '导航首页', path: '/home', icon: 'grid' },
   { id: 'all', name: '全部书签', path: '/bookmarks', icon: 'bookmark' },
@@ -32,6 +32,7 @@ export type WorkspaceItem = typeof workspaceLinks[number]['id'];
 export interface Preferences {
   theme: 'light' | 'dark'; defaultEngine: string; defaultView: 'list' | 'grid'; expandedCategories: string[];
   bookmarkFontSize: number; categoryFontSize: number; showWorkspace: boolean; workspaceItems: WorkspaceItem[];
+  quickOrder: string[];
 }
 export interface Impact {
   revision: number; affectedBookmarks: number; affectedCategories: number; privateBookmarks: number;
@@ -47,16 +48,18 @@ export function resolveBookmarkUrl(book: { url: string; url2?: string | null }, 
 export const flattenCategories = (nodes: Category[]): Category[] => nodes.flatMap(node => [node, ...flattenCategories(node.children)]);
 export const domain = (value: string) => { try { return new URL(value).hostname.replace(/^www\./, ''); } catch { return 'example.com'; } };
 export const defaults: Preferences = { theme: 'light', defaultEngine: 'google', defaultView: 'grid', expandedCategories: [],
-  bookmarkFontSize: 12, categoryFontSize: 12, showWorkspace: true, workspaceItems: workspaceLinks.map(item => item.id) };
+  bookmarkFontSize: 12, categoryFontSize: 12, showWorkspace: true, workspaceItems: workspaceLinks.map(item => item.id), quickOrder: [] };
 export function normalizePreferences(value: Partial<Preferences> | null): Preferences {
   const input = value && typeof value === 'object' ? value : {};
   const fontSize = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 12 && value <= 20 ? value : 12;
+  const ids = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string').slice(0, 200) : [];
   return {
     theme: input.theme === 'dark' ? 'dark' : 'light', defaultView: input.defaultView === 'list' ? 'list' : 'grid',
     defaultEngine: engines.some(engine => engine.id === input.defaultEngine) ? input.defaultEngine! : defaults.defaultEngine,
     expandedCategories: Array.isArray(input.expandedCategories) ? input.expandedCategories.filter(id => typeof id === 'string') : [],
     bookmarkFontSize: fontSize(input.bookmarkFontSize), categoryFontSize: fontSize(input.categoryFontSize), showWorkspace: input.showWorkspace !== false,
     workspaceItems: Array.isArray(input.workspaceItems) ? workspaceLinks.filter(item => input.workspaceItems!.includes(item.id)).map(item => item.id) : defaults.workspaceItems,
+    quickOrder: ids(input.quickOrder),
   };
 }
 export const engines = [

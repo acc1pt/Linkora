@@ -8,6 +8,7 @@ export const KNOWN_MIGRATIONS = [
   '202610300001_initial', '202610310001_permanent_sessions', '202611010001_bookmark_icons',
   '202611020001_secondary_url', '202611020002_iconify_source', '202611020003_display_preferences',
   '202612010001_bookmark_manual_order', '202612010002_bookmark_view_order', '202612010003_webdav_settings',
+  '202612030001_home_quick_order',
 ] as const;
 type MigrationRow = Record<string, string | null>;
 export async function migrationChecksums(name: string) {
@@ -43,7 +44,8 @@ const baseColumns: Record<string, string[]> = {
   tags: ['id', 'owner_id', 'name', 'normalized_name'], bookmark_tags: ['owner_id', 'bookmark_id', 'tag_id'],
   user_preferences: ['user_id', 'theme', 'default_engine', 'default_view', 'expanded_categories'],
 };
-export function columnsAt(version: number) {
+// 不传版本时取当前程序支持的最新结构，避免调用方写死迁移数量后与新增迁移脱节。
+export function columnsAt(version: number = KNOWN_MIGRATIONS.length) {
   const columns = structuredClone(baseColumns);
   if (version >= 3) columns.bookmark_icons = ['bookmark_id', 'source', 'version', 'dashboard_id', 'dashboard_commit', 'dashboard_format', 'upload_key'];
   if (version >= 4) columns.bookmarks.push('url2');
@@ -51,6 +53,7 @@ export function columnsAt(version: number) {
   if (version >= 6) columns.user_preferences.push('bookmark_font_size', 'category_font_size', 'show_workspace', 'workspace_items');
   if (version >= 7) columns.bookmarks.push('sort_order');
   if (version >= 8) columns.bookmark_view_orders = ['owner_id', 'view_category_id', 'bookmark_id', 'position'];
+  if (version >= 10) columns.user_preferences.push('quick_order');
   return columns;
 }
 export interface Compatibility { kind: 'same' | 'upgrade'; sourceSchema: string; targetSchema: string; conversions: string[] }
@@ -80,7 +83,7 @@ export async function convertArchive(tables: Map<string, ArchiveTable>, currentR
   for (const name of Object.keys(expected)) if (!tables.has(name)) throw incompatible('备份缺少 ' + name + ' 数据表，请检查备份完整性。');
   const converted = new Map([...tables].map(([name, data]) => [name, structuredClone(data)]));
   const conversions: string[] = [];
-  if (version < 3) { converted.set('bookmark_icons', { columns: columnsAt(9).bookmark_icons, rows: [] }); conversions.push('补充图标设置'); }
+  if (version < 3) { converted.set('bookmark_icons', { columns: columnsAt().bookmark_icons, rows: [] }); conversions.push('补充图标设置'); }
   if (version < 4) { for (const row of converted.get('bookmarks')!.rows) row.url2 = null; conversions.push('补充备用网址'); }
   if (version < 5) for (const row of converted.get('bookmark_icons')!.rows) row.iconify_id = null;
   if (version < 6) {
@@ -93,8 +96,9 @@ export async function convertArchive(tables: Map<string, ArchiveTable>, currentR
     for (const row of ordered) { const key = row.category_id || ''; const position = positions.get(key) || 0; row.sort_order = String(position); positions.set(key, position + 1); }
     conversions.push('保留原有书签顺序');
   }
-  if (version < 8) { converted.set('bookmark_view_orders', { columns: columnsAt(9).bookmark_view_orders, rows: [] }); conversions.push('补充分组排序设置'); }
-  for (const [name, columns] of Object.entries(columnsAt(9))) converted.get(name)!.columns = columns;
+  if (version < 8) { converted.set('bookmark_view_orders', { columns: columnsAt().bookmark_view_orders, rows: [] }); conversions.push('补充分组排序设置'); }
+  if (version < 10) { for (const row of converted.get('user_preferences')!.rows) row.quick_order = '{}'; conversions.push('补充首页常用书签顺序'); }
+  for (const [name, columns] of Object.entries(columnsAt())) converted.get(name)!.columns = columns;
   return { tables: converted, compatibility: { kind: exact ? 'same' : 'upgrade', sourceSchema: source.at(-1)?.migration_name || 'unknown',
     targetSchema: target.at(-1)?.migration_name || 'unknown', conversions } as Compatibility };
 }

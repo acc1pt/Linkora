@@ -63,7 +63,7 @@ function ActiveDialog() {
   const app = useApp();
   const dialog = app.dialog;
   if (!dialog) return null;
-  if (dialog.kind === 'settings') return <SettingsDialog />;
+  if (dialog.kind === 'settings') return <SettingsDialog initialSection={dialog.section} />;
   if (dialog.kind === 'login') return <LoginDialog />;
   if (dialog.kind === 'category') return <CategoryDialog key={dialog.category?.id || `new-${dialog.parentId || ''}`} category={dialog.category} parentId={dialog.parentId} />;
   if (dialog.kind === 'account') return <Modal title="我的账号" description={app.identity.owner?.email} onClose={() => app.closeDialog()}>

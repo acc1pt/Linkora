@@ -152,6 +152,7 @@ model UserPreferences {
   categoryFontSize   Int @default(12) @map("category_font_size")
   showWorkspace      Boolean @default(true) @map("show_workspace")
   workspaceItems     String[] @default(["home", "all", "starred", "private"]) @map("workspace_items")
+  quickOrder         String[] @default([]) @map("quick_order") @db.Uuid
   user               User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("user_preferences")

@@ -20,6 +20,7 @@
 | `202612010001_bookmark_manual_order` | [书签手动排序](变更记录/202612010001_bookmark_manual_order.sql) | 按分类增加书签排序字段，旧书签按创建时间初始化 |
 | `202612010002_bookmark_view_order` | [分类页面书签顺序](变更记录/202612010002_bookmark_view_order.sql) | 分别保存每个分类页面的书签顺序 |
 | `202612010003_webdav_settings` | [WebDAV 备份设置](变更记录/202612010003_webdav_settings.sql) | 新增 WebDAV 设置表，密文保存密码 |
+| `202612030001_home_quick_order` | [首页常用书签顺序](变更记录/202612030001_home_quick_order.sql) | 新增首页常用书签手动顺序，旧用户默认空数组 |
 
 `init.sql` 已覆盖以上所有版本。初始化后无需再次执行这些增量 SQL。
 
@@ -70,7 +71,7 @@ psql -v ON_ERROR_STOP=1 --single-transaction -f docs/SQL/变更记录/2026110100
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202611010001_bookmark_icons --schema apps/api/prisma/schema.prisma
 ```
 
-如果是用 `init.sql` 初始化的新库，依次登记它已经覆盖的九个版本：
+如果是用 `init.sql` 初始化的新库，依次登记它已经覆盖的十个版本：
 
 ```sh
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202610300001_initial --schema apps/api/prisma/schema.prisma
@@ -82,6 +83,7 @@ node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migra
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202612010001_bookmark_manual_order --schema apps/api/prisma/schema.prisma
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202612010002_bookmark_view_order --schema apps/api/prisma/schema.prisma
 node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202612010003_webdav_settings --schema apps/api/prisma/schema.prisma
+node --env-file-if-exists=.env apps/api/node_modules/prisma/build/index.js migrate resolve --applied 202612030001_home_quick_order --schema apps/api/prisma/schema.prisma
 pnpm db:migrate
 ```
 

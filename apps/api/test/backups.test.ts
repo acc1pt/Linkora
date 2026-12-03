@@ -220,3 +220,39 @@ test('再次验证时账号已不存在仍返回登录失效', async () => {
   } as AppConfig);
   await assert.rejects(auth.reauthenticate('missing-owner', 'current-password', { ip: '127.0.0.1', get: () => 'https://linkora.example.test' } as unknown as Request), UnauthorizedException);
 });
+
+test('侧栏同步状态只读取最新一份清单，未配置时不访问 WebDAV', async () => {
+  const key = Buffer.alloc(32, 3);
+  const config = { webdavCredentialKey: key.toString('base64url') } as AppConfig;
+  const newer = 'linkora-2026-12-03T09-00-00-000Z-0123456789abcdef01234567';
+  const older = 'linkora-2026-12-01T09-00-00-000Z-fedcba9876543210fedcba98';
+  const stored = { id: 'primary', directoryUrl: 'https://cloud.example.test/dav/linkora', username: 'owner', passwordCiphertext: encryptSecret('app-password', key) };
+  const service = new BackupsService({ webDavSettings: { findUnique: async () => stored } } as unknown as Database,
+    config, {} as AuthService, {} as IconUploads);
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method || 'GET';
+    calls.push(`${method} ${decodeURIComponent(url.pathname)}`);
+    if (method === 'PROPFIND') {
+      const hrefs = [newer, older].map(name => `<d:response><d:href>/dav/linkora/${name}.manifest.json</d:href><d:propstat><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`).join('');
+      return new Response(`<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:">${hrefs}</d:multistatus>`,
+        { status: 207, headers: { 'Content-Type': 'application/xml; charset=utf-8' } });
+    }
+    const name = decodeURIComponent(url.pathname).split('/').pop()!;
+    return Response.json({ formatVersion: 1, application: 'Linkora', createdAt: '2026-12-03T09:00:00.000Z', includesUploads: false,
+      files: [{ name: name.replace(/\.manifest\.json$/, '.dump'), size: 10, sha256: 'a'.repeat(64) }] });
+  };
+  try {
+    assert.deepEqual(await service.syncStatus(),
+      { configured: true, backupCount: 2, lastBackupAt: '2026-12-03T09:00:00.000Z', directoryUrl: stored.directoryUrl });
+    assert.equal(calls.length, 2);
+    assert.match(calls[0], /^PROPFIND \/dav\/linkora\/$/);
+    assert.equal(calls[1], `GET /dav/linkora/${newer}.manifest.json`);
+  } finally { globalThis.fetch = originalFetch; }
+
+  const unconfigured = new BackupsService({ webDavSettings: { findUnique: async () => null } } as unknown as Database,
+    config, {} as AuthService, {} as IconUploads);
+  assert.deepEqual(await unconfigured.syncStatus(), { configured: false, backupCount: 0, lastBackupAt: null, directoryUrl: '' });
+});

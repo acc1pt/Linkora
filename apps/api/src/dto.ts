@@ -115,4 +115,5 @@ export class PreferencesDto {
   @ApiProperty({ required: false }) @ValidateIf(optional) @IsBoolean() showWorkspace?: boolean;
   @ApiProperty({ required: false, type: [String], enum: ['home', 'all', 'starred', 'private'] }) @ValidateIf(optional) @IsArray() @ArrayMaxSize(4)
   @IsIn(['home', 'all', 'starred', 'private'], { each: true }) workspaceItems?: string[];
+  @ApiProperty({ required: false, type: [String] }) @ValidateIf(optional) @IsArray() @ArrayMaxSize(200) @IsUUID(undefined, { each: true }) quickOrder?: string[];
 }

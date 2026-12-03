@@ -214,6 +214,19 @@ describe('真实 PostgreSQL API 业务边界', () => {
     assert.equal(owned.body.total, 6);
   });
 
+  test('首页返回全部星标书签，不再返回最近收藏', async () => {
+    const auth = await login();
+    const first = (await authorized(api().get(prefix + '/home'), auth).expect(200)).body;
+    assert.ok(!('recent' in first));
+    assert.equal(first.favorites.length, first.counts.favorites);
+    const added = Array.from({ length: 12 }, () => randomUUID());
+    await db.bookmark.createMany({ data: added.map((bookId, index) => ({ id: bookId, ownerId: ownerId(), title: '星标-' + index, url: 'https://favorite.test/' + index, isFavorite: true })) });
+    const home = (await authorized(api().get(prefix + '/home'), auth).expect(200)).body;
+    assert.equal(home.counts.favorites, first.counts.favorites + 12);
+    assert.equal(home.favorites.length, home.counts.favorites);
+    for (const bookId of added) assert.ok(home.favorites.some((book: { id: string }) => book.id === bookId));
+  });
+
   test('私密与未知 ID 均 404，祖先私密与自身标志分离', async () => {
     await api().get(prefix + `/bookmarks/${id('secret')}`).expect(404);
     await api().get(prefix + `/bookmarks/${randomUUID()}`).expect(404);
@@ -323,7 +336,7 @@ describe('真实 PostgreSQL API 业务边界', () => {
     check((await api().get(prefix + `/bookmarks/${created.body.id}`).expect(200)).body);
     check((await api().get(prefix + '/bookmarks').expect(200)).body.items.find((book: { id: string }) => book.id === created.body.id));
     const home = (await api().get(prefix + '/home').expect(200)).body;
-    for (const books of [home.frequent, home.recent]) check(books.find((book: { id: string }) => book.id === created.body.id));
+    check(home.favorites.find((book: { id: string }) => book.id === created.body.id));
     const exported = await (await batch(auth, 'EXPORT', [created.body.id, single.body.id])).expect(201);
     assert.equal(exported.body.formatVersion, 1);
     check(exported.body.bookmarks.find((book: { id: string }) => book.id === created.body.id));
@@ -433,6 +446,7 @@ describe('真实 PostgreSQL API 业务边界', () => {
     const initial = (await authorized(api().get(prefix + '/preferences'), auth).expect(200)).body;
     assert.equal(initial.bookmarkFontSize, 12); assert.equal(initial.categoryFontSize, 12);
     assert.equal(initial.showWorkspace, true); assert.deepEqual(initial.workspaceItems, ['home', 'all', 'starred', 'private']);
+    assert.deepEqual(initial.quickOrder, []);
     const patch = { bookmarkFontSize: 20, categoryFontSize: 16, showWorkspace: false, workspaceItems: ['all', 'private'] };
     await authorized(api().patch(prefix + '/preferences'), auth).send(patch).expect(200);
     const saved = (await authorized(api().get(prefix + '/preferences'), auth).expect(200)).body;
@@ -442,14 +456,27 @@ describe('真实 PostgreSQL API 业务边界', () => {
     assert.equal((await db.user.findFirstOrThrow()).contentRevision, 0);
   });
 
+  test('常用书签顺序保存到账号偏好并可清空恢复默认', async () => {
+    const auth = await login();
+    const order = [id('deep'), id('github')];
+    await authorized(api().patch(prefix + '/preferences'), auth).send({ quickOrder: order }).expect(200);
+    assert.deepEqual((await authorized(api().get(prefix + '/preferences'), auth)).body.quickOrder, order);
+    assert.deepEqual((await db.userPreferences.findFirstOrThrow()).quickOrder, order);
+    await authorized(api().patch(prefix + '/preferences'), auth).send({ quickOrder: [] }).expect(200);
+    assert.deepEqual((await authorized(api().get(prefix + '/preferences'), auth)).body.quickOrder, []);
+    assert.equal((await db.user.findFirstOrThrow()).contentRevision, 0);
+  });
+
   test('拒绝无效字号、导航项和开关，不污染已保存偏好', async () => {
     const auth = await login();
     for (const patch of [{ bookmarkFontSize: 11 }, { categoryFontSize: 21 }, { bookmarkFontSize: 14.5 },
-      { categoryFontSize: '16' }, { showWorkspace: 'false' }, { workspaceItems: ['unknown'] }, { workspaceItems: null }]) {
+      { categoryFontSize: '16' }, { showWorkspace: 'false' }, { workspaceItems: ['unknown'] }, { workspaceItems: null },
+      { quickOrder: ['not-a-uuid'] }, { quickOrder: 'abc' }]) {
       await authorized(api().patch(prefix + '/preferences'), auth).send(patch).expect(400);
     }
     const saved = (await authorized(api().get(prefix + '/preferences'), auth)).body;
     assert.equal(saved.bookmarkFontSize, 12); assert.equal(saved.categoryFontSize, 12);
+    assert.deepEqual(saved.quickOrder, []);
     await api().patch(prefix + '/preferences').send({ showWorkspace: false }).expect(401);
   });
 

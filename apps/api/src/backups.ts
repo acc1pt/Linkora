@@ -309,6 +309,17 @@ export class BackupsService implements OnModuleInit {
     return this.view(settings);
   }
 
+  // 侧栏同步状态：只读目录列表与最新一份清单，避免像 listBackups 那样逐个拉取全部清单。
+  async syncStatus() {
+    const saved = await this.db.webDavSettings.findUnique({ where: { id: SETTINGS_ID } });
+    if (!saved) return { configured: false, backupCount: 0, lastBackupAt: null, directoryUrl: '' };
+    const settings = { directoryUrl: saved.directoryUrl, username: saved.username };
+    const password = decryptSecret(saved.passwordCiphertext, encryptionKey(this.config));
+    const names = await this.webdav.list(settings, password);
+    const latest = names[0] ? await this.webdav.manifest(settings, password, names[0]) : null;
+    return { configured: true, backupCount: names.length, lastBackupAt: latest?.createdAt || null, directoryUrl: saved.directoryUrl };
+  }
+
   async saveSettings(viewer: Viewer, dto: WebDavSettingsDto, request: Request) {
     if (this.running) throw new BadRequestException('备份或恢复正在进行，请稍后重试');
     await this.auth.reauthenticate(viewer.ownerId!, dto.currentPassword, request);
@@ -437,6 +448,7 @@ class BackupsController {
   @Get('recovery-points') recoveries() { return this.backups.workflow.recoveries(); }
   @Post('recovery-points/preflight') recovery(@Identity() viewer: Viewer, @Body() dto: RecoveryPreflightDto) { return this.backups.workflow.recoveryPreflight(dto.recoveryId, viewer.ownerId!); }
   @Get('webdav') getSettings() { return this.backups.getSettings(); }
+  @Get('sync-status') syncStatus() { return this.backups.syncStatus(); }
   @Put('webdav') saveSettings(@Identity() viewer: Viewer, @Body() dto: WebDavSettingsDto, @Req() request: Request) {
     return this.backups.saveSettings(viewer, dto, request);
   }

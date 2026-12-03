@@ -1,5 +1,5 @@
 -- Linkora 全量初始化 SQL（PostgreSQL 16+）
--- 最新迁移：202612010003_webdav_settings
+-- 最新迁移：202612030001_home_quick_order
 -- 仅用于空数据库；包含当前全部业务表、枚举、索引及约束。
 -- 不插入账号或演示数据；Prisma 迁移登记步骤见本目录 README.md。
 
@@ -92,6 +92,7 @@ CREATE TABLE "user_preferences" (
     "category_font_size" INTEGER NOT NULL DEFAULT 12,
     "show_workspace" BOOLEAN NOT NULL DEFAULT true,
     "workspace_items" TEXT[] NOT NULL DEFAULT ARRAY['home', 'all', 'starred', 'private']::TEXT[],
+    "quick_order" UUID[] NOT NULL DEFAULT ARRAY[]::UUID[],
 
     CONSTRAINT "user_preferences_pkey" PRIMARY KEY ("user_id")
 );

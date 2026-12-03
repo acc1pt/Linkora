@@ -17,7 +17,7 @@ export async function loginPage(page: Page) {
   await page.getByLabel('邮箱', { exact: true }).fill(email);
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.getByRole('dialog').getByRole('button', { name: '登录', exact: true }).click();
-  await expect(page.locator('.account-banner')).toContainText('已登录');
+  await expect(page.locator('.top-account')).toHaveAttribute('title', email);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 

@@ -12,7 +12,7 @@ test.beforeEach(async ({ context }) => {
     const book = bookmarks.find(book => path.endsWith('/bookmarks/' + book.id));
     if (book && route.request().method() === 'PATCH') Object.assign(book, route.request().postDataJSON());
     const data = path.endsWith('/auth/me') ? { authenticated: false }
-      : path.endsWith('/home') ? { frequent: [], recent: [], counts: { bookmarks: 3, categories: 1, favorites: 0 } }
+      : path.endsWith('/home') ? { favorites: [], counts: { bookmarks: 3, categories: 1, favorites: 0 } }
       : path.endsWith('/categories/tree') ? [{ id: 'category', name: '测试分类', path: '测试分类', count: 3, children: [] }]
       : path.endsWith('/bookmarks') ? { items: bookmarks, total: 3, page: 1, pageSize: 50 } : book || [];
     return route.fulfill({ json: data });
@@ -229,9 +229,9 @@ test('统一地址切换保留单地址回退、原生链接和浏览器记忆',
   await expect(page.getByRole('link', { name: books[0].title, exact: true })).toHaveAttribute('href', books[0].url2!);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('secondary-url-library.png') });
-  await context.route('**/api/v1/home', route => route.fulfill({ json: { frequent: [books[0]], recent: books.slice(0, 2), counts: { bookmarks: 3, categories: 1, favorites: 1 } } }));
+  await context.route('**/api/v1/home', route => route.fulfill({ json: { favorites: [books[0]], counts: { bookmarks: 3, categories: 1, favorites: 1 } } }));
   await page.goto('/home');
-  for (const selector of ['.quick-item', '.recent-row']) {
+  for (const selector of ['.quick-item']) {
     const link = page.locator(selector).filter({ hasText: books[0].title });
     await expect(link).toHaveAttribute('href', books[0].url2!);
     await expect(link).toContainText('alternate.example.test');

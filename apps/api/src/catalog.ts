@@ -29,6 +29,10 @@ const SORT = {
   title: Prisma.sql`b.title ASC, b.id ASC`, frequent: Prisma.sql`b.visit_count DESC, b.created_at DESC, b.id ASC`,
 };
 
+// 首页常用书签：全部星标，单页 100、最多 200 条（与偏好 quickOrder 上限保持一致）。
+const HOME_FAVORITES_PAGE = 100;
+const HOME_FAVORITES_LIMIT = 200;
+
 function manualBookmarkOrder(categoryId: string, includeDescendants: boolean) {
   return {
     join: Prisma.sql`LEFT JOIN bookmark_view_orders o ON o.owner_id = b.owner_id AND o.bookmark_id = b.id AND o.view_category_id = ${categoryId}::uuid`,
@@ -148,17 +152,21 @@ export class Catalog {
   }
 
   async home(tx: Transaction, scope: Scope) {
-    const frequent = Object.assign(new BookmarkQueryDto(), { favorite: true, sort: 'frequent', pageSize: 10 });
-    const recent = Object.assign(new BookmarkQueryDto(), { pageSize: 7 });
     const [counts] = await tx.$queryRaw<{ bookmarks: number; favorites: number; private: number; categories: number }[]>(Prisma.sql`${this.scopes(scope)}
       SELECT COUNT(*)::int AS bookmarks, COUNT(*) FILTER (WHERE is_favorite)::int AS favorites,
         COUNT(*) FILTER (WHERE effective_private)::int AS private,
         (SELECT COUNT(*)::int FROM category_scope WHERE (${scope.includePrivate} OR NOT effective_private)) AS categories
       FROM bookmark_scope WHERE (${scope.includePrivate} OR NOT effective_private)`);
     const { private: privateCount, ...publicCounts } = counts;
+    const favorites: BookmarkView[] = [];
+    for (let page = 1; favorites.length < Math.min(counts.favorites, HOME_FAVORITES_LIMIT); page++) {
+      const query = Object.assign(new BookmarkQueryDto(), { favorite: true, page, pageSize: HOME_FAVORITES_PAGE });
+      const result = await this.list(tx, scope, query);
+      favorites.push(...result.items);
+      if (result.items.length < HOME_FAVORITES_PAGE) break;
+    }
     return {
-      frequent: (await this.list(tx, scope, frequent)).items,
-      recent: (await this.list(tx, scope, recent)).items,
+      favorites,
       counts: scope.includePrivate ? { ...publicCounts, private: privateCount } : publicCounts,
     };
   }
