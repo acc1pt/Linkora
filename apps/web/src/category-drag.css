@@ -1,7 +1,9 @@
 /* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · long-press category drag */
 /* critique: a visible grip makes the same-level drag target clear and touch operable. */
 .sidebar-sort-hint{margin:0 8px 8px;padding:8px;border-radius:8px;background:var(--sub);color:var(--muted);font-size:10px;line-height:1.5}
-.tree-drag-handle{display:grid;place-items:center;flex:0 0 28px;width:28px;height:32px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--faint);cursor:grab;touch-action:none;user-select:none;transition:background-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out)}
+.tree-drag-handle{display:grid;place-items:center;flex:0 0 28px;width:28px;height:32px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--faint);cursor:grab;touch-action:none;user-select:none;opacity:0;transition:opacity var(--dur-micro) var(--ease-out),background-color var(--dur-micro) var(--ease-out),color var(--dur-micro) var(--ease-out)}
+.tree-line:hover .tree-drag-handle,.tree-line:focus-within .tree-drag-handle,.tree-drag-handle:focus-visible,.tree-line.reorder-selected .tree-drag-handle{opacity:1}
+@media(hover:none){.tree-drag-handle{opacity:1}}
 .tree-drag-handle svg{width:15px;height:15px}
 .tree-drag-handle:hover,.tree-drag-handle:focus-visible,.tree-line.reorder-selected .tree-drag-handle{background:var(--wash);color:var(--primary)}
 .tree-drag-handle:focus-visible{outline:3px solid var(--primary);outline-offset:1px}

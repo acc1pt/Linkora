@@ -167,6 +167,34 @@ function CategoryTree({ nodes, close, announce }: { nodes: Category[]; close: ()
     selectedId={selectedId} draggingId={draggingId} dropTarget={dropTarget} onDragHandleDown={onDragHandleDown} onDragHandleClick={onDragHandleClick} clearSelection={clearSelection} announce={announce} /></div>;
 }
 
+const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+const greetingAt = (hour: number) => hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+const pad2 = (value: number) => String(value).padStart(2, '0');
+
+/** 首页 Hero 的实时时钟：单独成组件，秒级刷新只重渲染这一小块，不惊动整页卡片；后台标签页暂停计时。 */
+function HeroClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let timer = 0;
+    const tick = () => setNow(new Date());
+    const start = () => { window.clearInterval(timer); timer = window.setInterval(tick, 1000); };
+    const onVisibility = () => { if (document.hidden) window.clearInterval(timer); else { tick(); start(); } };
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
+  }, []);
+  const time = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  const date = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  return <>
+    {/* 秒数只是视觉细节：整块用 aria-label 报时，避免读屏念成「20:04 32」。 */}
+    <time className="hero-clock" dateTime={`${date}T${time}:${pad2(now.getSeconds())}`} aria-label={`现在时间 ${time}`}>
+      <span className="hero-time" aria-hidden="true">{time}</span>
+      <span className="hero-seconds" aria-hidden="true">{pad2(now.getSeconds())}</span>
+    </time>
+    <div className="hero-meta"><span className="hero-date">{now.getMonth() + 1}月{now.getDate()}日 · {weekdays[now.getDay()]}</span><span className="hero-greet">{greetingAt(now.getHours())}</span></div>
+  </>;
+}
+
 function HomePage() {
   const app = useApp(); const [keyword, setKeyword] = useState(''), [sorting, setSorting] = useState(false);
   const home = app.homeQuery.data;
@@ -189,8 +217,10 @@ function HomePage() {
   };
   const counts = home?.counts;
   return <main className="page home-page"><h1 className="sr-only">导航首页</h1>
-    <section className="search-panel"><div className="engine-tabs" aria-label="搜索引擎">{engines.map(engine => <button type="button" key={engine.id} aria-pressed={engine.id === app.preferences.defaultEngine} className={`engine-tab ${engine.id === app.preferences.defaultEngine ? 'selected' : ''}`} onClick={() => { if (engine.id !== app.preferences.defaultEngine) void app.updatePreferences({ defaultEngine: engine.id }); }}><span className="engine-dot" style={{ '--engine-color': engine.color } as CSSProperties} />{engine.name}</button>)}</div>
-      <form className="engine-search" onSubmit={submit}><Icon name="search" /><input aria-label="外部搜索关键词" placeholder={app.preferences.defaultEngine === 'github' ? '搜索 GitHub 仓库…' : '搜索网页或关键词…'} value={keyword} onChange={event => setKeyword(event.target.value)} required /><button type="submit">搜索 <Icon name="arrow" /></button></form></section>
+    <section className="search-panel">
+      <HeroClock />
+      <div className="engine-tabs" role="group" aria-label="搜索引擎">{engines.map(engine => <button type="button" key={engine.id} aria-pressed={engine.id === app.preferences.defaultEngine} className={`engine-tab ${engine.id === app.preferences.defaultEngine ? 'selected' : ''}`} onClick={() => { if (engine.id !== app.preferences.defaultEngine) void app.updatePreferences({ defaultEngine: engine.id }); }}><span className="engine-dot" style={{ '--engine-color': engine.color } as CSSProperties} />{engine.name}</button>)}</div>
+      <form className="engine-search" onSubmit={submit}><Icon name="search" /><input aria-label="外部搜索关键词" placeholder={app.preferences.defaultEngine === 'github' ? '搜索 GitHub 仓库…' : `使用 ${engines.find(engine => engine.id === app.preferences.defaultEngine)?.name || 'Google'} 搜索网页或关键词…`} value={keyword} onChange={event => setKeyword(event.target.value)} required /><button type="submit">搜索 <Icon name="arrow" /></button></form></section>
     {app.homeQuery.isPending ? <Loading /> : app.homeQuery.isError ? <QueryError retry={() => void app.homeQuery.refetch()} /> : <>
       <section className="home-block"><div className="home-section-head"><h2>常用书签</h2><div className="home-section-ops">
         {canSort && <Button className={sorting ? 'soft' : ''} aria-pressed={sorting} onClick={() => setSorting(!sorting)}><Icon name={sorting ? 'check' : 'move'} />{sorting ? '完成排序' : '排序'}</Button>}
@@ -268,7 +298,7 @@ export default function App() {
       <div className="side-caption"><span>多级分类</span><span><button title="新增分类" aria-label="新增分类" onClick={() => app.openCategory()}><Icon name="plus" /></button><button title="管理分类" aria-label="管理分类" onClick={app.openManager}><Icon name="settings" /></button></span></div>
       <nav aria-label="多级分类树">{app.categoriesQuery.isPending ? <p className="sidebar-hint">正在加载分类…</p> : app.categoriesQuery.isError ? <button className="side-link" onClick={() => void app.categoriesQuery.refetch()}>重新加载分类</button> : app.categories.length ? <CategoryTree nodes={app.categories} close={() => setMobile(false)} announce={setCategoryAnnouncement} /> : <p className="sidebar-hint">还没有公开分类</p>}</nav><span className="sr-only" aria-live="polite">{categoryAnnouncement}</span></div>
     {app.identity.authenticated && <div className="side-bottom"><SyncStatusCard /></div>}
-  </aside><div className="content"><header className="topbar"><div className="breadcrumb"><button className="icon-btn mobile-menu" aria-label="打开分类导航" onClick={() => setMobile(true)}><Icon name="menu" /></button><span>工作空间</span><Icon name="right" /><strong>{pageName}</strong></div><div className="top-actions"><label className="top-search"><Icon name="search" /><SearchInput id="top-search" aria-label="全局搜索书签" placeholder="搜索书签…" value={params.get('keyword') || ''} onValueChange={queueSearch} /><kbd>⌘ K</kbd></label><a className="btn soft" href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer" aria-label="项目源码（GitHub）" title={`查看 ${APP_NAME} 源码`}><Icon name="github" /><span>项目源码</span></a><button className="btn soft settings-trigger" aria-label="设置" title="设置" onClick={() => app.setDialog({ kind: 'settings' })}><Icon name="settings" /><span>设置</span></button><button className="icon-btn" aria-label="切换主题" onClick={() => void app.updatePreferences({ theme: app.preferences.theme === 'light' ? 'dark' : 'light' })}><Icon name={app.preferences.theme === 'light' ? 'moon' : 'sun'} /></button>{app.identity.authenticated ? <button className="top-account" aria-label="账号菜单" title={app.identity.owner?.email || '账号'} onClick={() => app.setDialog({ kind: 'account' })}><span className="top-avatar" aria-hidden="true">{APP_NAME[0]}</span><span className="top-account-text"><strong>{app.identity.owner?.email}</strong></span><Icon name="down" className="top-account-more" /></button> : <button className="top-add" onClick={app.openLogin}><Icon name="unlock" />登录</button>}</div></header>
+  </aside><div className="content"><header className="topbar"><div className="breadcrumb"><button className="icon-btn mobile-menu" aria-label="打开分类导航" onClick={() => setMobile(true)}><Icon name="menu" /></button><span>工作空间</span><Icon name="right" /><strong>{pageName}</strong></div><div className="top-actions"><label className="top-search"><Icon name="search" /><SearchInput id="top-search" aria-label="全局搜索书签" placeholder="搜索书签…" value={params.get('keyword') || ''} onValueChange={queueSearch} /><kbd>⌘ K</kbd></label><a className="icon-btn" href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer" aria-label="项目源码（GitHub）" title={`查看 ${APP_NAME} 源码`}><Icon name="github" /></a><button className="icon-btn settings-trigger" aria-label="设置" title="设置" onClick={() => app.setDialog({ kind: 'settings' })}><Icon name="settings" /></button><button className="icon-btn" aria-label="切换主题" title={app.preferences.theme === 'light' ? '切换到深色模式' : '切换到浅色模式'} onClick={() => void app.updatePreferences({ theme: app.preferences.theme === 'light' ? 'dark' : 'light' })}><Icon name={app.preferences.theme === 'light' ? 'moon' : 'sun'} /></button><span className="top-divider" aria-hidden="true" />{app.identity.authenticated ? <button className="top-account" aria-label="账号菜单" title={app.identity.owner?.email || '账号'} onClick={() => app.setDialog({ kind: 'account' })}><span className="top-avatar" aria-hidden="true">{APP_NAME[0]}</span><span className="top-account-text"><strong>{app.identity.owner?.email}</strong></span><Icon name="down" className="top-account-more" /></button> : <button className="top-add" onClick={app.openLogin}><Icon name="unlock" />登录</button>}</div></header>
     <IconRefreshNotice /><div key={app.scope}><Routes><Route path="/home" element={<HomePage />} /><Route path="/bookmarks" element={<LibraryPage />} /><Route path="/bookmarks/new" element={<EditorPage />} /><Route path="/bookmarks/:id/edit" element={<EditorPage />} /><Route path="*" element={<Navigate to="/home" replace />} /></Routes></div>
   </div></div><Dialogs /></>;
 }

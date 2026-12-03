@@ -32,7 +32,8 @@ function SiteIconBody({ title, url, bookmarkId, generation }: { title: string; u
   const host = domain(url);
   let fallbackHost = '';
   try { fallbackHost = new URL(url).hostname.replace(/^www\./, ''); } catch { /* Invalid or empty URLs use the application initial. */ }
-  const colors = ['#8976db', '#56a6cf', '#429f91', '#cf9874', '#b47eb0', '#b39b63'];
+  // 与莫兰迪灰绿主色协调的柔和色板；每档都保证白色首字母 ≥4.5:1。
+  const colors = ['#667a6f', '#647884', '#886f63', '#77728e', '#7f7557', '#6e7964'];
   const color = colors[[...host].reduce((sum, char) => sum + char.charCodeAt(0), 0) % colors.length];
   const fallback = Array.from(title.trim())[0]?.toLocaleUpperCase() || Array.from(fallbackHost)[0]?.toLocaleUpperCase() || APP_NAME[0];
   return <span className={`fav-ico${loaded ? ' image-loaded' : ''}`} style={{ '--favicon-bg': color } as CSSProperties} aria-hidden="true">

@@ -53,7 +53,6 @@ export function SyncStatusCard() {
   const version = state === 'ok' || state === 'empty' ? dataVersion(data?.lastBackupAt) : '—';
   return <button type="button" className={`vault-control sync-${state}`} onClick={() => app.setDialog({ kind: 'settings', section: 'backups' })}
     title={data?.directoryUrl || '打开 WebDAV 备份设置'} aria-label={`${labels[state]}，${detail}，数据版本 ${version}`}>
-    <span className="vault-badge"><Icon name="cloud" /></span>
     <span className="sync-lines">
       <span className="vault-label"><i className="sync-dot" aria-hidden="true" />{labels[state]}</span>
       <span className="vault-sub">{detail}</span>

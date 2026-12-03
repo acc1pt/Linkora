@@ -147,7 +147,17 @@ function useAppState() {
   // 缓存归一化结果：否则每次渲染都会生成新对象与新数组，导致全树重渲染、首页顺序每次重算。
   const preferences = useMemo(() => ({ ...normalizePreferences(identity.authenticated ? preferencesQuery.data || defaults : guest), defaultView: guest.defaultView }),
     [identity.authenticated, preferencesQuery.data, guest]);
-  useEffect(() => { document.documentElement.dataset.theme = preferences.theme; }, [preferences.theme]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences.theme;
+    // 浏览器地址栏配色跟随应用主题，而不是只看系统深浅：收起 index.html 的两条 media meta，只留一条。
+    const metas = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+    if (!metas.length) return;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    const [first] = metas;
+    first.removeAttribute('media');
+    if (bg) first.content = bg;
+    metas.slice(1).forEach(meta => meta.remove());
+  }, [preferences.theme]);
   const preferencesWrites = useRef<Promise<unknown>>(Promise.resolve());
   const preferencesRevision = useRef(0);
   const updatePreferences = async (patch: Partial<Preferences>) => {
@@ -220,9 +230,11 @@ function useAppState() {
   const openManager = () => identity.authenticated ? setDialog({ kind: 'manager' }) : openLogin();
   const addBookmark = () => {
     if (!identity.authenticated) return openLogin();
-    const defaultCategoryId = matchPath('/bookmarks', location.pathname)
-      ? new URLSearchParams(location.search).get('categoryId') : null;
-    navigate('/bookmarks/new', { state: { defaultCategoryId } });
+    const onLibrary = matchPath('/bookmarks', location.pathname);
+    const search = onLibrary ? location.search : '';
+    const defaultCategoryId = new URLSearchParams(search).get('categoryId');
+    // 带上来源地址（含当前分类与筛选），取消或返回时回到原处，而不是总回到全部书签。
+    navigate('/bookmarks/new', { state: { defaultCategoryId, from: `${location.pathname}${search}` } });
   };
   const saveWithPreview = async <T,>(resource: 'categories' | 'bookmarks', id: string, payload: unknown) => {
     const impact = await call<Impact>(`/${resource}/${id}/preview`, { method: 'POST', body: payload });

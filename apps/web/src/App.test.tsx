@@ -143,6 +143,14 @@ describe('添加书签的默认分类', () => {
       expect(screen.getByRole('button', { name: '展开开发工具' })).toBeInTheDocument();
     }
   });
+  it.each([['来源分类', '/bookmarks?categoryId=frontend', '前端开发'], ['导航首页', '/home', '导航首页']])('%s打开表单后取消，回到来源页面而不是全部书签', async (_name, path, heading) => {
+    renderApp(path);
+    await userEvent.click(await screen.findByRole('button', { name: '添加书签' }));
+    await screen.findByRole('button', { name: '保存书签' });
+    await userEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '全部书签' })).not.toBeInTheDocument();
+  });
 });
 
 describe('分类直属书签手动排序', () => {
