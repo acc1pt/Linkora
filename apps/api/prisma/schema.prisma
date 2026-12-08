@@ -13,6 +13,8 @@ model User {
   email           String   @unique @db.VarChar(254)
   passwordHash    String   @map("password_hash")
   contentRevision Int      @default(0) @map("content_revision")
+  // 最近一次内容改动时间（书签、分类、标签、排序、偏好）；侧栏用它判断备份之后是否还有改动。
+  contentUpdatedAt DateTime? @map("content_updated_at") @db.Timestamptz
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
   sessions        Session[]
   categories      Category[]

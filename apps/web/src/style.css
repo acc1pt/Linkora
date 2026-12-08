@@ -1299,7 +1299,8 @@ html[data-theme=dark] .visibility-warning { color: #d2b178; background: rgba(210
   .home-stats > span { flex-direction: column; align-items: center; gap: 2px; padding: 0 8px; }
   .home-stats strong { font-size: 13px; }
 
-  .page-head { align-items: flex-start; }
+  /* 窄屏一行放不下「标题 + 两个按钮」两列：允许头部换行，避免 .page-ops 被压得比按钮总宽还窄。 */
+  .page-head { flex-wrap: wrap; align-items: flex-start; row-gap: 12px; }
   .page-head h1 { font-size: 20px; }
   .page-ops .btn { min-height: 32px; padding: 0 9px; }
   .library-toolbar { flex-wrap: wrap; }
@@ -1339,6 +1340,13 @@ html[data-theme=dark] .visibility-warning { color: #d2b178; background: rgba(210
 }
 
 @media (max-width: 480px) {
+  /* 手机上一行放不下标题和两个按钮：操作区独占一行、按钮等宽铺满，右边缘与下方「打开全部书签」对齐。
+     否则 .page-ops 会被压到比按钮总宽还窄，按钮折成上下两行并靠左，右侧留白看起来就是错位。 */
+  .page-ops { flex: 1 1 100%; }
+  .page-ops .btn { flex: 1 1 0; }
+  /* 编辑页只有一个「访问网站」按钮：换行后靠右，与操作区保持同一视觉轴。 */
+  .page-head > .btn { margin-left: auto; }
+
   /* 5 个引擎放不下一行时改成单行横向滚动，避免最后一个孤零零换行；放得下仍然居中。 */
   .engine-tabs {
     flex-wrap: nowrap;

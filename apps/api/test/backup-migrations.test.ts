@@ -102,4 +102,7 @@ test('九个迁移的旧备份恢复时补齐 quick_order 并升级到当前结�
   assert.ok(result.compatibility.conversions.includes('补充首页常用书签顺序'));
   assert.equal(result.tables.get('user_preferences')!.rows[0].quick_order, '{}');
   assert.deepEqual(result.tables.get('user_preferences')!.columns, columnsAt().user_preferences);
+  // 旧备份没有改动时间：列补上、值为空，侧栏按「未知」处理而不是误报待备份。
+  assert.ok(result.tables.get('users')!.columns.includes('content_updated_at'));
+  assert.equal(columnsAt(10).users.includes('content_updated_at'), false);
 });

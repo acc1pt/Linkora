@@ -22,6 +22,8 @@ let refreshJobState = 'completed';
 let orderRevision = 11;
 let staleOrder = false;
 let syncState: 'ok' | 'off' | 'error' = 'ok';
+/** 模拟「备份之后数据又改过」：非空时返回比备份更新的改动时间。 */
+let syncChangedAt: string | null = null;
 
 function renderApp(path = '/bookmarks') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -30,7 +32,7 @@ function renderApp(path = '/bookmarks') {
 
 beforeEach(() => {
   localStorage.clear(); authenticated = false; failPreferences = false; categories = []; books = [book];
-  orderRevision = 11; staleOrder = false; syncState = 'ok';
+  orderRevision = 11; staleOrder = false; syncState = 'ok'; syncChangedAt = null;
   serverPreferences = { ...defaults, defaultView: 'list' };
   iconConfig = { source: 'auto', version: null, dashboardId: null, iconifyId: null, uploaded: false }; refreshJobState = 'completed';
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -42,8 +44,9 @@ beforeEach(() => {
     if (path === '/backups/sync-status') {
       if (syncState === 'error') return Response.json({ message: '无法读取备份目录' }, { status: 503 });
       return Response.json(syncState === 'off'
-        ? { configured: false, backupCount: 0, lastBackupAt: null, directoryUrl: '' }
-        : { configured: true, backupCount: 2, lastBackupAt: new Date(Date.now() - 120_000).toISOString(), directoryUrl: 'https://cloud.example.test/dav/linkora' });
+        ? { configured: false, backupCount: 0, lastBackupAt: null, dataUpdatedAt: null, directoryUrl: '' }
+        : { configured: true, backupCount: 2, lastBackupAt: new Date(Date.now() - 120_000).toISOString(),
+          dataUpdatedAt: syncChangedAt || new Date(Date.now() - 3 * 86_400_000).toISOString(), directoryUrl: 'https://cloud.example.test/dav/linkora' });
     }
     if (path === '/preferences') {
       if (init?.method === 'PATCH' && !failPreferences) Object.assign(serverPreferences, JSON.parse(init.body as string));
@@ -970,11 +973,21 @@ describe('导航首页与 WebDAV 同步状态', () => {
     const stats = screen.getByRole('region', { name: '收藏概览' });
     expect(stats.querySelectorAll('strong')).toHaveLength(4);
     expect(stats).toHaveTextContent('全部书签');
-    const sync = await screen.findByRole('button', { name: /已同步 · WebDAV/ });
-    expect(sync).toHaveTextContent('最近同步于 2 分钟前');
+    const sync = await screen.findByRole('button', { name: /已备份 · WebDAV/ });
+    expect(sync).toHaveTextContent('最近备份于 2 分钟前');
     expect(sync).toHaveTextContent(/数据版本 \d{4}\.\d{2}\.\d{2}/);
     await userEvent.click(sync);
     expect(await screen.findByRole('button', { name: '立即备份' })).toBeEnabled();
+  });
+
+  it('备份之后数据又改过时提示待备份，并同时给出改动与备份时间', async () => {
+    authenticated = true; syncChangedAt = new Date(Date.now() - 60_000).toISOString();
+    renderApp('/home');
+    const sync = await screen.findByRole('button', { name: /待备份 · WebDAV/ });
+    expect(sync).toHaveTextContent('数据改动于 1 分钟前');
+    expect(sync).toHaveTextContent('最近备份于 2 分钟前');
+    expect(sync).toHaveTextContent(/数据版本 \d{4}\.\d{2}\.\d{2}/);
+    expect(sync.className).toContain('sync-pending');
   });
 
   it('常用书签支持手动排序，顺序写入账号偏好', async () => {
@@ -1038,6 +1051,6 @@ describe('导航首页与 WebDAV 同步状态', () => {
     view.unmount();
     syncState = 'error';
     renderApp('/home');
-    expect(await screen.findByRole('button', { name: /同步异常 · WebDAV/ }, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /备份异常 · WebDAV/ }, { timeout: 4000 })).toBeInTheDocument();
   });
 });

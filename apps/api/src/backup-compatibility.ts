@@ -8,7 +8,7 @@ export const KNOWN_MIGRATIONS = [
   '202610300001_initial', '202610310001_permanent_sessions', '202611010001_bookmark_icons',
   '202611020001_secondary_url', '202611020002_iconify_source', '202611020003_display_preferences',
   '202612010001_bookmark_manual_order', '202612010002_bookmark_view_order', '202612010003_webdav_settings',
-  '202612030001_home_quick_order',
+  '202612030001_home_quick_order', '202612080001_content_updated_at',
 ] as const;
 type MigrationRow = Record<string, string | null>;
 export async function migrationChecksums(name: string) {
@@ -54,6 +54,7 @@ export function columnsAt(version: number = KNOWN_MIGRATIONS.length) {
   if (version >= 7) columns.bookmarks.push('sort_order');
   if (version >= 8) columns.bookmark_view_orders = ['owner_id', 'view_category_id', 'bookmark_id', 'position'];
   if (version >= 10) columns.user_preferences.push('quick_order');
+  if (version >= 11) columns.users.push('content_updated_at');
   return columns;
 }
 export interface Compatibility { kind: 'same' | 'upgrade'; sourceSchema: string; targetSchema: string; conversions: string[] }
@@ -98,6 +99,8 @@ export async function convertArchive(tables: Map<string, ArchiveTable>, currentR
   }
   if (version < 8) { converted.set('bookmark_view_orders', { columns: columnsAt().bookmark_view_orders, rows: [] }); conversions.push('补充分组排序设置'); }
   if (version < 10) { for (const row of converted.get('user_preferences')!.rows) row.quick_order = '{}'; conversions.push('补充首页常用书签顺序'); }
+  // 旧备份没有改动时间，留空表示未知；侧栏只在有值时提示待备份。
+  if (version < 11) { for (const row of converted.get('users')!.rows) row.content_updated_at = null; conversions.push('补充数据改动时间'); }
   for (const [name, columns] of Object.entries(columnsAt())) converted.get(name)!.columns = columns;
   return { tables: converted, compatibility: { kind: exact ? 'same' : 'upgrade', sourceSchema: source.at(-1)?.migration_name || 'unknown',
     targetSchema: target.at(-1)?.migration_name || 'unknown', conversions } as Compatibility };

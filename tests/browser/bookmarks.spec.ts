@@ -242,3 +242,32 @@ test('分类、继承私密表单、批量预览与导出删除', async ({ page,
     if (categoryId) await call('DELETE', '/categories/' + categoryId);
   }
 });
+
+// 分类页头部是「标题 + 两个操作按钮」的两列 flex：窄屏时按钮曾被挤成上下两行并靠左，
+// 右侧留白与下方「打开全部书签」错位。这里同时校验同行与右边缘对齐，桌面和手机两种视口都跑。
+test('分类页的操作按钮始终同一行，并与下方操作右对齐', async ({ page, request }) => {
+  const call = await ownerApi(request);
+  const name = 'layout-' + randomUUID().slice(0, 8);
+  const created = await call('POST', '/categories', { name });
+  expect(created.ok()).toBeTruthy();
+  const categoryId = (await created.json()).id as string;
+  try {
+    await page.goto('/bookmarks'); await loginPage(page);
+    await page.goto(`/bookmarks?categoryId=${categoryId}`);
+    const ops = page.locator('.page-ops');
+    await expect(ops.getByRole('button', { name: '新建分类', exact: true })).toBeVisible();
+    await expect(page.locator('.category-actions').getByRole('button', { name: '打开全部书签', exact: true })).toBeVisible();
+    const boxes = await ops.locator('.btn').evaluateAll(nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect();
+      return { top: Math.round(box.top), right: Math.round(box.right), height: Math.round(box.height) };
+    }));
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0].top, '两个操作按钮应排在同一行').toBe(boxes[1].top);
+    expect(boxes[0].height).toBe(boxes[1].height);
+    const anchor = await page.locator('.category-actions .btn').evaluate(node => Math.round(node.getBoundingClientRect().right));
+    expect(boxes[1].right, '操作按钮右边缘应与下方按钮对齐').toBe(anchor);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  } finally {
+    if (categoryId) await call('DELETE', '/categories/' + categoryId);
+  }
+});

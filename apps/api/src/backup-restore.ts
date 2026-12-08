@@ -69,7 +69,7 @@ export async function replaceDatabase(db: Database, tables: Map<string, ArchiveT
       options.keepSessionTokenHash))[0] : undefined;
     const migrations = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT migration_name, checksum, finished_at::text, rolled_back_at::text FROM "' + schema + '"."_prisma_migrations"');
     tables = (await convertArchive(tables, migrations)).tables;
-    const [owner] = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT id::text, singleton::text, email, password_hash, content_revision::text, created_at::text FROM "' + schema + '"."users"');
+    const [owner] = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT id::text, singleton::text, email, password_hash, content_revision::text, created_at::text, content_updated_at::text FROM "' + schema + '"."users"');
     if (options.expectedOwnerId !== undefined && (owner?.id || null) !== options.expectedOwnerId || options.expectedRevision !== undefined && Number(owner?.content_revision || 0) !== options.expectedRevision) throw new ConflictException('检查后站点数据已改变，请重新检查备份');
     if (options.accountMode === 'preserve') {
       if (!owner) throw new BadRequestException('当前没有可保留的账号');

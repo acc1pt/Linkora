@@ -39,6 +39,9 @@
 .vault-chevron { width: 12px; height: 12px; color: var(--faint); flex-shrink: 0; }
 .sync-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
 .sync-ok .sync-dot { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+/* 备份之后还有改动：用暖色提示需要再备份一次。 */
+.sync-pending .sync-dot { background: var(--warm); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warm) 18%, transparent); }
+.sync-pending .vault-label { color: var(--warm); }
 .sync-loading .sync-dot { background: var(--primary); animation: sync-pulse 1.2s ease-in-out infinite; }
 .sync-error { border-color: var(--danger-border); }
 .sync-error .sync-dot { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent); }

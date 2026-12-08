@@ -21,6 +21,7 @@
 | `202612010002_bookmark_view_order` | [分类页面书签顺序](变更记录/202612010002_bookmark_view_order.sql) | 分别保存每个分类页面的书签顺序 |
 | `202612010003_webdav_settings` | [WebDAV 备份设置](变更记录/202612010003_webdav_settings.sql) | 新增 WebDAV 设置表，密文保存密码 |
 | `202612030001_home_quick_order` | [首页常用书签顺序](变更记录/202612030001_home_quick_order.sql) | 新增首页常用书签手动顺序，旧用户默认空数组 |
+| `202612080001_content_updated_at` | [数据改动时间](变更记录/202612080001_content_updated_at.sql) | 记录本地数据最后改动时间，侧栏据此提示备份之后是否还有改动 |
 
 `init.sql` 已覆盖以上所有版本。初始化后无需再次执行这些增量 SQL。
 

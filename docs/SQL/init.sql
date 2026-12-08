@@ -1,5 +1,5 @@
 -- Linkora 全量初始化 SQL（PostgreSQL 16+）
--- 最新迁移：202612030001_home_quick_order
+-- 最新迁移：202612080001_content_updated_at
 -- 仅用于空数据库；包含当前全部业务表、枚举、索引及约束。
 -- 不插入账号或演示数据；Prisma 迁移登记步骤见本目录 README.md。
 
@@ -12,6 +12,7 @@ CREATE TABLE "users" (
     "email" VARCHAR(254) NOT NULL,
     "password_hash" TEXT NOT NULL,
     "content_revision" INTEGER NOT NULL DEFAULT 0,
+    "content_updated_at" TIMESTAMPTZ,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "users_pkey" PRIMARY KEY ("id")

@@ -227,7 +227,8 @@ test('侧栏同步状态只读取最新一份清单，未配置时不访问 WebD
   const newer = 'linkora-2026-12-03T09-00-00-000Z-0123456789abcdef01234567';
   const older = 'linkora-2026-12-01T09-00-00-000Z-fedcba9876543210fedcba98';
   const stored = { id: 'primary', directoryUrl: 'https://cloud.example.test/dav/linkora', username: 'owner', passwordCiphertext: encryptSecret('app-password', key) };
-  const service = new BackupsService({ webDavSettings: { findUnique: async () => stored } } as unknown as Database,
+  const contentUpdatedAt = new Date('2026-12-03T08:00:00.000Z');
+  const service = new BackupsService({ webDavSettings: { findUnique: async () => stored }, user: { findFirst: async () => ({ contentUpdatedAt }) } } as unknown as Database,
     config, {} as AuthService, {} as IconUploads);
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
@@ -246,13 +247,13 @@ test('侧栏同步状态只读取最新一份清单，未配置时不访问 WebD
   };
   try {
     assert.deepEqual(await service.syncStatus(),
-      { configured: true, backupCount: 2, lastBackupAt: '2026-12-03T09:00:00.000Z', directoryUrl: stored.directoryUrl });
+      { configured: true, backupCount: 2, lastBackupAt: '2026-12-03T09:00:00.000Z', dataUpdatedAt: contentUpdatedAt.toISOString(), directoryUrl: stored.directoryUrl });
     assert.equal(calls.length, 2);
     assert.match(calls[0], /^PROPFIND \/dav\/linkora\/$/);
     assert.equal(calls[1], `GET /dav/linkora/${newer}.manifest.json`);
   } finally { globalThis.fetch = originalFetch; }
 
-  const unconfigured = new BackupsService({ webDavSettings: { findUnique: async () => null } } as unknown as Database,
+  const unconfigured = new BackupsService({ webDavSettings: { findUnique: async () => null }, user: { findFirst: async () => null } } as unknown as Database,
     config, {} as AuthService, {} as IconUploads);
-  assert.deepEqual(await unconfigured.syncStatus(), { configured: false, backupCount: 0, lastBackupAt: null, directoryUrl: '' });
+  assert.deepEqual(await unconfigured.syncStatus(), { configured: false, backupCount: 0, lastBackupAt: null, dataUpdatedAt: null, directoryUrl: '' });
 });

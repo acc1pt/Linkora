@@ -324,14 +324,19 @@ export class BackupsService implements OnModuleInit {
   }
 
   // 侧栏同步状态：只读目录列表与最新一份清单，避免像 listBackups 那样逐个拉取全部清单。
+  // dataUpdatedAt 是本地数据最后改动时间，前端据此判断「备份之后是否还有改动」。
   async syncStatus() {
-    const saved = await this.db.webDavSettings.findUnique({ where: { id: SETTINGS_ID } });
-    if (!saved) return { configured: false, backupCount: 0, lastBackupAt: null, directoryUrl: '' };
+    const [saved, owner] = await Promise.all([
+      this.db.webDavSettings.findUnique({ where: { id: SETTINGS_ID } }),
+      this.db.user.findFirst({ select: { contentUpdatedAt: true } }),
+    ]);
+    const dataUpdatedAt = owner?.contentUpdatedAt?.toISOString() || null;
+    if (!saved) return { configured: false, backupCount: 0, lastBackupAt: null, dataUpdatedAt, directoryUrl: '' };
     const settings = { directoryUrl: saved.directoryUrl, username: saved.username };
     const password = decryptSecret(saved.passwordCiphertext, encryptionKey(this.config));
     const names = await this.webdav.list(settings, password);
     const latest = names[0] ? await this.webdav.manifest(settings, password, names[0]) : null;
-    return { configured: true, backupCount: names.length, lastBackupAt: latest?.createdAt || null, directoryUrl: saved.directoryUrl };
+    return { configured: true, backupCount: names.length, lastBackupAt: latest?.createdAt || null, dataUpdatedAt, directoryUrl: saved.directoryUrl };
   }
 
   async saveSettings(viewer: Viewer, dto: WebDavSettingsDto, request: Request) {
