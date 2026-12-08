@@ -53,8 +53,9 @@
 .sync-ahead .sync-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--primary); }
 .sync-ahead .sync-dot::after { display: none; }
 .sync-ahead .vault-label { color: var(--primary); }
-/* 只在远端更新时多一行下一步，其他状态保持三行高度。 */
-.sync-ahead .sync-hint { color: var(--primary); font-weight: 600; }
+/* 需要下一步时（远端更新、旧版本清单）多一行，其他状态保持三行高度。 */
+.vault-sub.sync-hint { color: var(--muted); font-weight: 600; }
+.sync-ahead .sync-hint { color: var(--primary); }
 .sync-loading .sync-dot { background: color-mix(in srgb, var(--primary) 18%, transparent); animation: sync-pulse 1.2s ease-in-out infinite; }
 .sync-loading .sync-dot::after { background: var(--primary); }
 .sync-error { border-color: var(--danger-border); }

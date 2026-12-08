@@ -16,7 +16,7 @@ import { AppConfig } from './config';
 import { Database } from './database';
 import { IconUploads, IconUploadsModule } from './icon-uploads';
 
-import { BACKUP_NAME, archiveTime, manifestNames, readArchiveData, validateManifest, type BackupFile, type BackupManifest } from './backup-format';
+import { BACKUP_NAME, backupDataVersion, manifestNames, readArchiveData, validateManifest, type BackupFile, type BackupManifest } from './backup-format';
 import { stateFailure } from './backup-state';
 import { extractArchive } from './backup-restore';
 import { BackupWorkflow } from './backup-workflow';
@@ -413,7 +413,9 @@ export class BackupsService implements OnModuleInit {
       const [server] = await this.db.$queryRaw<{ version: string }[]>`SELECT current_setting('server_version') AS version`;
       // 备份本身的时间（createdAt）总晚于数据最后改动的时间，拿它跟当前版本比会永远显示「远程更新」；
       // 记下这份备份里数据的改动时间，侧栏才能直接判断两边是同一份数据、还是哪一边更新。
-      const snapshot = archiveTime(data.get('users')!.rows[0]?.content_updated_at);
+      // 升级后还没写过数据时该列为空，退化为账号创建时间，与 sync-status 给「当前版本」的规则一致，
+      // 否则新备份也记不下版本，侧栏会一直停在「远程版本 未知」。
+      const snapshot = backupDataVersion(data.get('users')!.rows[0]);
       const metadata = { appVersion: this.config.appVersion, schemaVersion: data.get('_prisma_migrations')!.rows.filter(row => row.finished_at && !row.rolled_back_at).map(row => row.migration_name!).sort().at(-1) || 'unknown',
         counts: { categories: data.get('categories')!.rows.length, bookmarks: data.get('bookmarks')!.rows.length, tags: data.get('tags')!.rows.length }, databaseVersion: server.version,
         ...(snapshot ? { dataUpdatedAt: snapshot } : {}) };

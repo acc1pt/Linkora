@@ -9,7 +9,7 @@ import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthService } from '../src/auth';
 import { BackupsService, decryptSecret, encryptSecret, normalizedWebDavDirectory, postgresArgs, WebDavClient, WebDavSettingsDto } from '../src/backups';
-import { archiveTime, validateManifest } from '../src/backup-format';
+import { archiveTime, backupDataVersion, validateManifest } from '../src/backup-format';
 import { AppConfig } from '../src/config';
 import { Database } from '../src/database';
 import { IconUploads } from '../src/icon-uploads';
@@ -239,6 +239,11 @@ test('备份清单只接受可解析的数据改动时间，归档时间统一�
   assert.equal(archiveTime('2026-12-03T08:00:00.123Z'), '2026-12-03T08:00:00.123Z');
   assert.equal(archiveTime(null), undefined);
   assert.equal(archiveTime('infinity'), undefined);
+  // 清单记录的数据版本：优先改动时间，升级后还没写过数据时退化为账号创建时间，
+  // 与 sync-status 给「当前版本」的退化规则一致，否则新备份也记不下版本。
+  assert.equal(backupDataVersion({ content_updated_at: '2026-12-03 08:00:00+00', created_at: '2026-11-01 02:00:00+00' }), '2026-12-03T08:00:00.000Z');
+  assert.equal(backupDataVersion({ content_updated_at: null, created_at: '2026-11-01 02:00:00+00' }), '2026-11-01T02:00:00.000Z');
+  assert.equal(backupDataVersion({ content_updated_at: null, created_at: null }), undefined);
 });
 
 test('侧栏同步状态只读取最新一份清单，未配置时不访问 WebDAV', async () => {

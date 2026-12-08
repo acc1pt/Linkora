@@ -26,6 +26,8 @@ let syncState: 'ok' | 'off' | 'error' = 'ok';
 let syncChangedAt: string | null = null;
 /** 模拟「远端比本地新」：非空时最新备份里那份数据的改动时间更新。 */
 let syncRemoteAt: string | null = null;
+/** 模拟旧版本写的清单：没有记录数据版本。 */
+let syncLegacy = false;
 
 function renderApp(path = '/bookmarks') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -34,7 +36,7 @@ function renderApp(path = '/bookmarks') {
 
 beforeEach(() => {
   localStorage.clear(); authenticated = false; failPreferences = false; categories = []; books = [book];
-  orderRevision = 11; staleOrder = false; syncState = 'ok'; syncChangedAt = null; syncRemoteAt = null;
+  orderRevision = 11; staleOrder = false; syncState = 'ok'; syncChangedAt = null; syncRemoteAt = null; syncLegacy = false;
   serverPreferences = { ...defaults, defaultView: 'list' };
   iconConfig = { source: 'auto', version: null, dashboardId: null, iconifyId: null, uploaded: false }; refreshJobState = 'completed';
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -50,7 +52,8 @@ beforeEach(() => {
       return Response.json(syncState === 'off'
         ? { configured: false, backupCount: 0, lastBackupAt: null, remoteUpdatedAt: null, dataUpdatedAt: null, directoryUrl: '' }
         : { configured: true, backupCount: 2, lastBackupAt: new Date(Date.now() - 120_000).toISOString(),
-          remoteUpdatedAt: syncRemoteAt || base, dataUpdatedAt: syncChangedAt || base, directoryUrl: 'https://cloud.example.test/dav/linkora' });
+          remoteUpdatedAt: syncLegacy ? null : syncRemoteAt || base, dataUpdatedAt: syncChangedAt || base,
+          directoryUrl: 'https://cloud.example.test/dav/linkora' });
     }
     if (path === '/preferences') {
       if (init?.method === 'PATCH' && !failPreferences) Object.assign(serverPreferences, JSON.parse(init.body as string));
@@ -1012,6 +1015,17 @@ describe('导航首页与 WebDAV 同步状态', () => {
     expect(remote![1] > current![1]).toBe(true);
     expect(sync.className).toContain('sync-ahead');
     expect(sync).toHaveTextContent('可从备份恢复');
+  });
+
+  it('旧版本清单没有记录数据版本时如实显示未知，并提示重新备份', async () => {
+    authenticated = true; syncLegacy = true;
+    renderApp('/home');
+    const sync = await screen.findByRole('button', { name: /已备份 · WebDAV/ });
+    // 不能拿备份文件时间冒充远程版本：那样会和「当前版本」摆成两个不同的尺子。
+    expect(sync).toHaveTextContent('远程版本 未知');
+    expect(sync).not.toHaveTextContent(/远程版本 \d{4}/);
+    expect(sync).toHaveTextContent(/当前版本 \d{4}\.\d{2}\.\d{2} \d{2}:\d{2}/);
+    expect(sync).toHaveTextContent('重新备份可显示远程版本');
   });
 
   it('同一分钟内的改动也判成待备份：比较精确到秒，页面只显示到分钟', async () => {

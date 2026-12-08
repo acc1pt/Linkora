@@ -69,6 +69,8 @@ export function SyncStatusCard() {
   // 远程版本优先取清单里记下的数据改动时间，旧清单没有时才退回备份时间（此时只能做两态判断）。
   const order = compareVersions(data?.remoteUpdatedAt, data?.dataUpdatedAt);
   const pending = order === 'unknown' ? hasUnbackedChanges(data?.lastBackupAt, data?.dataUpdatedAt) : order === 'local';
+  // 旧版本写的清单不记录数据版本：这时不能拿备份时间去冒充远程版本，两个数根本不是一个尺子。
+  const legacy = Boolean(data?.lastBackupAt) && !data?.remoteUpdatedAt;
   const state: SyncState = query.isPending ? 'loading' : query.isError ? 'error'
     : !data?.configured ? 'off' : !data.lastBackupAt ? 'empty' : order === 'remote' ? 'ahead' : pending ? 'pending' : 'ok';
   // 两行版本对同一把尺子：远程是网盘上最新那份备份里的数据，当前是本地数据，谁更新一眼就能看出来。
@@ -76,10 +78,11 @@ export function SyncStatusCard() {
     : state === 'off' ? '点击配置 WebDAV 备份'
     : state === 'loading' ? '正在读取备份目录'
     : state === 'empty' ? '还没有可用的备份'
-    : `远程版本 ${dataVersion(data?.remoteUpdatedAt || data?.lastBackupAt)}`;
+    : legacy ? '远程版本 未知' : `远程版本 ${dataVersion(data?.remoteUpdatedAt)}`;
   const current = `当前版本 ${dataVersion(data?.dataUpdatedAt)}`;
-  // 远端更新时给一句下一步：这张卡只是提示，恢复入口在「设置 → 备份与恢复」。
-  const hint = state === 'ahead' ? '可从备份恢复' : '';
+  // 需要下一步时多一行：远端更新指向恢复入口，旧清单指向重新备份。
+  const hint = state === 'ahead' ? '可从备份恢复'
+    : legacy && (state === 'ok' || state === 'pending') ? '重新备份可显示远程版本' : '';
   const stale = state === 'ok' || state === 'pending' || state === 'ahead' ? relativeTime(data?.lastBackupAt) : '';
   const description = [labels[state], remote, current, hint, stale && `最近备份于 ${stale}`].filter(Boolean).join('，');
   return <button type="button" className={`vault-control sync-${state}`} onClick={() => app.setDialog({ kind: 'settings', section: 'backups' })}

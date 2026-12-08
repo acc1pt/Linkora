@@ -89,6 +89,12 @@ export function archiveTime(value: string | null | undefined) {
   return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
 
+/** 清单里记录的「这份备份中数据的改动时间」。升级后还没写过数据时 content_updated_at 为空，
+ *  退化为账号创建时间——必须和 sync-status 给「当前版本」的退化规则一致，否则两边永远对不上。 */
+export function backupDataVersion(owner: ArchiveRow | undefined) {
+  return archiveTime(owner?.content_updated_at) ?? archiveTime(owner?.created_at);
+}
+
 // Read COPY data as values. Never execute SQL or psql commands from a remote archive.
 export async function readArchiveData(filename: string, options: { allowEmptyOwner?: boolean } = {}) {
   const result = new Map<string, ArchiveTable>();
