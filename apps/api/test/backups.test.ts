@@ -9,6 +9,7 @@ import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthService } from '../src/auth';
 import { BackupsService, decryptSecret, encryptSecret, normalizedWebDavDirectory, postgresArgs, WebDavClient, WebDavSettingsDto } from '../src/backups';
+import { archiveTime, validateManifest } from '../src/backup-format';
 import { AppConfig } from '../src/config';
 import { Database } from '../src/database';
 import { IconUploads } from '../src/icon-uploads';
@@ -221,6 +222,25 @@ test('再次验证时账号已不存在仍返回登录失效', async () => {
   await assert.rejects(auth.reauthenticate('missing-owner', 'current-password', { ip: '127.0.0.1', get: () => 'https://linkora.example.test' } as unknown as Request), UnauthorizedException);
 });
 
+test('备份清单只接受可解析的数据改动时间，归档时间统一转成 ISO', () => {
+  const name = 'linkora-2026-12-03T09-00-00-000Z-0123456789abcdef01234567.manifest.json';
+  const manifest = (metadata: unknown) => ({ formatVersion: 1, application: 'Linkora', createdAt: '2026-12-03T09:00:00.000Z', includesUploads: false, metadata,
+    files: [{ name: name.replace(/\.manifest\.json$/, '.dump'), size: 10, sha256: 'a'.repeat(64) }] });
+  const base = { appVersion: '1.0.0', schemaVersion: '202612080001_content_updated_at', counts: { categories: 1, bookmarks: 2, tags: 0 }, databaseVersion: '16.4' };
+  assert.equal(validateManifest(name, manifest({ ...base, dataUpdatedAt: '2026-12-03T08:00:00.000Z' })).metadata?.dataUpdatedAt, '2026-12-03T08:00:00.000Z');
+  // 旧版本写的清单没有这个字段，仍然可读。
+  assert.equal(validateManifest(name, manifest(base)).metadata?.dataUpdatedAt, undefined);
+  assert.throws(() => validateManifest(name, manifest({ ...base, dataUpdatedAt: '昨天' })), /备份版本元数据无效/);
+  // pg_dump 的 COPY 文本带时区偏移，转成 ISO 才能和接口返回的时间直接比大小。
+  assert.equal(archiveTime('2026-12-03 08:00:00.123+00'), '2026-12-03T08:00:00.123Z');
+  assert.equal(archiveTime('2026-12-03 16:00:00+08'), '2026-12-03T08:00:00.000Z');
+  assert.equal(archiveTime('2026-12-03 08:00:00.123456+00'), '2026-12-03T08:00:00.123Z');
+  assert.equal(archiveTime('2026-12-03 13:30:00+05:30'), '2026-12-03T08:00:00.000Z');
+  assert.equal(archiveTime('2026-12-03T08:00:00.123Z'), '2026-12-03T08:00:00.123Z');
+  assert.equal(archiveTime(null), undefined);
+  assert.equal(archiveTime('infinity'), undefined);
+});
+
 test('侧栏同步状态只读取最新一份清单，未配置时不访问 WebDAV', async () => {
   const key = Buffer.alloc(32, 3);
   const config = { webdavCredentialKey: key.toString('base64url') } as AppConfig;
@@ -232,6 +252,7 @@ test('侧栏同步状态只读取最新一份清单，未配置时不访问 WebD
     config, {} as AuthService, {} as IconUploads);
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
+  let withSnapshot = true;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
     const method = init?.method || 'GET';
@@ -242,18 +263,32 @@ test('侧栏同步状态只读取最新一份清单，未配置时不访问 WebD
         { status: 207, headers: { 'Content-Type': 'application/xml; charset=utf-8' } });
     }
     const name = decodeURIComponent(url.pathname).split('/').pop()!;
-    return Response.json({ formatVersion: 1, application: 'Linkora', createdAt: '2026-12-03T09:00:00.000Z', includesUploads: false,
+    // 新版本写的清单里带着这份备份中数据的改动时间，侧栏据此判断远程与当前谁更新。
+    const metadata = { appVersion: '1.0.0', schemaVersion: '202612080001_content_updated_at', counts: { categories: 1, bookmarks: 2, tags: 0 },
+      databaseVersion: '16.4', ...(withSnapshot ? { dataUpdatedAt: contentUpdatedAt.toISOString() } : {}) };
+    return Response.json({ formatVersion: 1, application: 'Linkora', createdAt: '2026-12-03T09:00:00.000Z', includesUploads: false, metadata,
       files: [{ name: name.replace(/\.manifest\.json$/, '.dump'), size: 10, sha256: 'a'.repeat(64) }] });
   };
   try {
     assert.deepEqual(await service.syncStatus(),
-      { configured: true, backupCount: 2, lastBackupAt: '2026-12-03T09:00:00.000Z', dataUpdatedAt: contentUpdatedAt.toISOString(), directoryUrl: stored.directoryUrl });
+      { configured: true, backupCount: 2, lastBackupAt: '2026-12-03T09:00:00.000Z', remoteUpdatedAt: contentUpdatedAt.toISOString(),
+        dataUpdatedAt: contentUpdatedAt.toISOString(), directoryUrl: stored.directoryUrl });
     assert.equal(calls.length, 2);
     assert.match(calls[0], /^PROPFIND \/dav\/linkora\/$/);
     assert.equal(calls[1], `GET /dav/linkora/${newer}.manifest.json`);
+
+    // 旧版本写的清单没有这份时间，远程版本只能留空，由前端退回备份时间做两态判断。
+    withSnapshot = false;
+    assert.equal((await service.syncStatus()).remoteUpdatedAt, null);
   } finally { globalThis.fetch = originalFetch; }
 
   const unconfigured = new BackupsService({ webDavSettings: { findUnique: async () => null }, user: { findFirst: async () => null } } as unknown as Database,
     config, {} as AuthService, {} as IconUploads);
-  assert.deepEqual(await unconfigured.syncStatus(), { configured: false, backupCount: 0, lastBackupAt: null, dataUpdatedAt: null, directoryUrl: '' });
+  assert.deepEqual(await unconfigured.syncStatus(), { configured: false, backupCount: 0, lastBackupAt: null, remoteUpdatedAt: null, dataUpdatedAt: null, directoryUrl: '' });
+
+  // 刚升级的库还没有改动时间：退化为账号创建时间，侧栏才不会显示「当前版本 —」。
+  const upgraded = new BackupsService({ webDavSettings: { findUnique: async () => null },
+    user: { findFirst: async () => ({ contentUpdatedAt: null, createdAt: new Date('2026-11-01T02:00:00.000Z') }) } } as unknown as Database,
+    config, {} as AuthService, {} as IconUploads);
+  assert.equal((await upgraded.syncStatus()).dataUpdatedAt, '2026-11-01T02:00:00.000Z');
 });

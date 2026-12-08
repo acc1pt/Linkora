@@ -11,7 +11,11 @@ export const MAX_SQL_BYTES = 128 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 export const BACKUP_NAME = /^linkora-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{24}\.manifest\.json$/;
 export interface BackupFile { name: string; size: number; sha256: string }
-export interface BackupMetadata { appVersion: string; schemaVersion: string; counts: { categories: number; bookmarks: number; tags: number }; databaseVersion: string }
+export interface BackupMetadata {
+  appVersion: string; schemaVersion: string; counts: { categories: number; bookmarks: number; tags: number }; databaseVersion: string;
+  /** 这份备份里数据的改动时间（users.content_updated_at）。侧栏据此判断远程与当前谁更新，旧清单没有这个字段。 */
+  dataUpdatedAt?: string;
+}
 export interface BackupManifest { formatVersion: 1; application: 'Linkora'; createdAt: string; includesUploads: boolean; files: BackupFile[]; metadata?: BackupMetadata }
 export type ArchiveRow = Record<string, string | null>;
 export interface ArchiveTable { columns: string[]; rows: ArchiveRow[] }
@@ -31,7 +35,8 @@ export function validateManifest(name: string, input: unknown): BackupManifest {
     const meta = value.metadata;
     if (!meta || typeof meta.appVersion !== 'string' || meta.appVersion.length > 100 || typeof meta.schemaVersion !== 'string' || meta.schemaVersion.length > 100
       || typeof meta.databaseVersion !== 'string' || meta.databaseVersion.length > 100 || !meta.counts
-      || [meta.counts.categories, meta.counts.bookmarks, meta.counts.tags].some(count => !Number.isSafeInteger(count) || count < 0 || count > 250_000)) throw new BadRequestException('备份版本元数据无效');
+      || [meta.counts.categories, meta.counts.bookmarks, meta.counts.tags].some(count => !Number.isSafeInteger(count) || count < 0 || count > 250_000)
+      || meta.dataUpdatedAt !== undefined && (typeof meta.dataUpdatedAt !== 'string' || !Number.isFinite(Date.parse(meta.dataUpdatedAt)))) throw new BadRequestException('备份版本元数据无效');
   }
   return { formatVersion: 1, application: 'Linkora', createdAt: value.createdAt, includesUploads: value.includesUploads, ...(value.metadata ? { metadata: value.metadata } : {}),
     files: value.files.map(file => ({ name: file.name, size: file.size, sha256: file.sha256 })) };
@@ -71,6 +76,17 @@ export function decodeCopyValue(value: string): string | null {
     const controls: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
     return /^[0-7]/.test(escape) ? String.fromCharCode(parseInt(escape, 8)) : /^x[\da-f]/i.test(escape) ? String.fromCharCode(parseInt(escape.slice(1), 16)) : controls[escape] ?? escape;
   });
+}
+
+/** 归档里的时间列是 COPY 文本（`2026-12-03 08:00:00.123+00`），统一成 ISO 才能和接口返回的值直接比大小。
+ *  这种写法 V8 只在宽松解析下才认（`T` 分隔 + 两位偏移会直接 NaN），所以先补全成标准 ISO 再解析。 */
+export function archiveTime(value: string | null | undefined) {
+  const match = value?.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$/);
+  if (!match) return undefined;
+  const fraction = (match[3] || '').padEnd(3, '0').slice(0, 3);
+  const zone = !match[4] || match[4] === 'Z' ? 'Z' : match[4].replace(/^([+-]\d{2}):?(\d{2})?$/, (_, hours: string, minutes?: string) => `${hours}:${minutes || '00'}`);
+  const time = Date.parse(`${match[1]}T${match[2]}.${fraction}${zone}`);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
 
 // Read COPY data as values. Never execute SQL or psql commands from a remote archive.

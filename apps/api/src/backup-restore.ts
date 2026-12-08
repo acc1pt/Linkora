@@ -73,9 +73,12 @@ export async function replaceDatabase(db: Database, tables: Map<string, ArchiveT
     if (options.expectedOwnerId !== undefined && (owner?.id || null) !== options.expectedOwnerId || options.expectedRevision !== undefined && Number(owner?.content_revision || 0) !== options.expectedRevision) throw new ConflictException('检查后站点数据已改变，请重新检查备份');
     if (options.accountMode === 'preserve') {
       if (!owner) throw new BadRequestException('当前没有可保留的账号');
-      const sourceId = tables.get('users')!.rows[0].id;
-      const revision = Math.max(Number(owner.content_revision), Number(tables.get('users')!.rows[0].content_revision)) + 1;
-      tables.set('users', { ...tables.get('users')!, rows: [{ ...owner, content_revision: String(revision) }] });
+      const source = tables.get('users')!.rows[0], sourceId = source.id;
+      const revision = Math.max(Number(owner.content_revision), Number(source.content_revision)) + 1;
+      // 恢复后数据就是这份备份的内容，改动时间必须跟着数据走：保留恢复前的旧时间，
+      // 侧栏会拿它和远端比较，得出「备份之后又改过」的错误结论。老备份没有这个字段时记成现在。
+      const contentUpdatedAt = source.content_updated_at || new Date().toISOString();
+      tables.set('users', { ...tables.get('users')!, rows: [{ ...owner, content_revision: String(revision), content_updated_at: contentUpdatedAt }] });
       for (const [name, data] of tables) if (!['users', '_prisma_migrations'].includes(name)) {
         data.rows = data.rows.map(row => ({ ...row, ...(row.owner_id === sourceId ? { owner_id: owner.id } : {}), ...(row.user_id === sourceId ? { user_id: owner.id } : {}) }));
       }

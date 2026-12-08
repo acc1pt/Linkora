@@ -16,7 +16,7 @@ import { AppConfig } from './config';
 import { Database } from './database';
 import { IconUploads, IconUploadsModule } from './icon-uploads';
 
-import { BACKUP_NAME, manifestNames, readArchiveData, validateManifest, type BackupFile, type BackupManifest } from './backup-format';
+import { BACKUP_NAME, archiveTime, manifestNames, readArchiveData, validateManifest, type BackupFile, type BackupManifest } from './backup-format';
 import { stateFailure } from './backup-state';
 import { extractArchive } from './backup-restore';
 import { BackupWorkflow } from './backup-workflow';
@@ -324,19 +324,23 @@ export class BackupsService implements OnModuleInit {
   }
 
   // 侧栏同步状态：只读目录列表与最新一份清单，避免像 listBackups 那样逐个拉取全部清单。
-  // dataUpdatedAt 是本地数据最后改动时间，前端据此判断「备份之后是否还有改动」。
+  // dataUpdatedAt 是本地数据最后改动时间，remoteUpdatedAt 是最新那份备份里数据的改动时间，
+  // 两者相等说明网盘上就是当前数据，前者更大说明备份之后又改过，后者更大说明远端比本地新。
   async syncStatus() {
     const [saved, owner] = await Promise.all([
       this.db.webDavSettings.findUnique({ where: { id: SETTINGS_ID } }),
-      this.db.user.findFirst({ select: { contentUpdatedAt: true } }),
+      this.db.user.findFirst({ select: { contentUpdatedAt: true, createdAt: true } }),
     ]);
-    const dataUpdatedAt = owner?.contentUpdatedAt?.toISOString() || null;
-    if (!saved) return { configured: false, backupCount: 0, lastBackupAt: null, dataUpdatedAt, directoryUrl: '' };
+    // 刚升级或从旧备份恢复时还没有改动时间，退化为账号创建时间，避免侧栏显示「当前版本 —」。
+    const dataUpdatedAt = (owner?.contentUpdatedAt ?? owner?.createdAt)?.toISOString() || null;
+    if (!saved) return { configured: false, backupCount: 0, lastBackupAt: null, remoteUpdatedAt: null, dataUpdatedAt, directoryUrl: '' };
     const settings = { directoryUrl: saved.directoryUrl, username: saved.username };
     const password = decryptSecret(saved.passwordCiphertext, encryptionKey(this.config));
     const names = await this.webdav.list(settings, password);
     const latest = names[0] ? await this.webdav.manifest(settings, password, names[0]) : null;
-    return { configured: true, backupCount: names.length, lastBackupAt: latest?.createdAt || null, dataUpdatedAt, directoryUrl: saved.directoryUrl };
+    // 旧版本写的清单没有 dataUpdatedAt，前端会退回用备份时间做两态判断。
+    const remoteUpdatedAt = latest?.metadata?.dataUpdatedAt || null;
+    return { configured: true, backupCount: names.length, lastBackupAt: latest?.createdAt || null, remoteUpdatedAt, dataUpdatedAt, directoryUrl: saved.directoryUrl };
   }
 
   async saveSettings(viewer: Viewer, dto: WebDavSettingsDto, request: Request) {
@@ -407,8 +411,12 @@ export class BackupsService implements OnModuleInit {
       await extractArchive(this.config.pgRestorePath, databaseFile, archiveSql);
       const data = await readArchiveData(archiveSql);
       const [server] = await this.db.$queryRaw<{ version: string }[]>`SELECT current_setting('server_version') AS version`;
+      // 备份本身的时间（createdAt）总晚于数据最后改动的时间，拿它跟当前版本比会永远显示「远程更新」；
+      // 记下这份备份里数据的改动时间，侧栏才能直接判断两边是同一份数据、还是哪一边更新。
+      const snapshot = archiveTime(data.get('users')!.rows[0]?.content_updated_at);
       const metadata = { appVersion: this.config.appVersion, schemaVersion: data.get('_prisma_migrations')!.rows.filter(row => row.finished_at && !row.rolled_back_at).map(row => row.migration_name!).sort().at(-1) || 'unknown',
-        counts: { categories: data.get('categories')!.rows.length, bookmarks: data.get('bookmarks')!.rows.length, tags: data.get('tags')!.rows.length }, databaseVersion: server.version };
+        counts: { categories: data.get('categories')!.rows.length, bookmarks: data.get('bookmarks')!.rows.length, tags: data.get('tags')!.rows.length }, databaseVersion: server.version,
+        ...(snapshot ? { dataUpdatedAt: snapshot } : {}) };
       const manifest = { formatVersion: 1, createdAt, application: 'Linkora', metadata,
         database: 'PostgreSQL custom archive; restore with pg_restore; sessions and WebDAV settings data excluded, table schemas retained',
         includesUploads: dto.includeUploads, files };
