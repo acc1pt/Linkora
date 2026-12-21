@@ -264,6 +264,13 @@ describe('网页 WebDAV 备份与恢复的真实 PostgreSQL 验证', () => {
     tables.delete('bookmark_view_orders');
     tables.get('bookmarks')!.columns = tables.get('bookmarks')!.columns.filter(column => column !== 'sort_order');
     for (const row of tables.get('bookmarks')!.rows) delete row.sort_order;
+    // 迁移 10、11 新增的列在旧结构里还不存在，构造旧备份时一并去掉。
+    const preferences = tables.get('user_preferences')!;
+    preferences.columns = preferences.columns.filter(column => column !== 'quick_order');
+    for (const row of preferences.rows) delete row.quick_order;
+    const users = tables.get('users')!;
+    users.columns = users.columns.filter(column => column !== 'content_updated_at');
+    for (const row of users.rows) delete row.content_updated_at;
     const history = await db.$queryRaw`SELECT migration_name, checksum FROM _prisma_migrations ORDER BY migration_name`;
     await replaceDatabase(db, tables, false);
     assert.equal(await db.bookmark.count(), 6);
