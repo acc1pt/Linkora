@@ -111,7 +111,9 @@ test('访客搜索、登录融合、退出清理与响应式', async ({ page, re
       await expect(page.locator('.sidebar')).not.toBeInViewport();
     }
     await page.goto('/home');
-    await expect(page.getByRole('heading', { name: '想找什么？从这里开始搜索。' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '常用书签' })).toBeVisible();
+    await expect(page.getByRole('group', { name: '搜索引擎' })).toBeVisible();
+    await expect(page.locator('.engine-search')).toBeVisible();
     await expect(page.locator('.quick-grid')).toBeVisible();
     await page.screenshot({ path: info.outputPath('home-light.png') });
     await page.getByRole('button', { name: '切换主题' }).click();
@@ -185,6 +187,9 @@ test('分类、继承私密表单、批量预览与导出删除', async ({ page,
     const privateId = created.items[0].id as string; ids.push(privateId);
     await expect.poll(() => iconRequests.includes(privateId)).toBe(true);
     await page.goto(`/bookmarks/${privateId}/edit`);
+    // 编辑页加载后预览和图标设置都会请求一次当前图标，等这些请求落地再记基线，
+    // 否则迟到的加载请求会被误判成「修改网站地址触发了图标请求」。
+    await page.waitForLoadState('networkidle');
     const beforeSavedUrlChange = iconRequests.length;
     await page.getByLabel('网站地址').fill('https://changed.example.com/saved/' + suffix);
     await expect(page.locator('.preview-inline img')).toHaveCount(0);

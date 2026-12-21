@@ -19,7 +19,7 @@ test.beforeEach(async ({ context }) => {
   });
 });
 
-test('长页面和分类列表滚动时，账号区始终贴住窗口底部', async ({ page, isMobile }) => {
+test('长页面和分类列表滚动时，侧栏底部的同步状态始终贴住窗口底部', async ({ page, isMobile }) => {
   if (!isMobile) await page.setViewportSize({ width: 1920, height: 1080 });
   const categories = Array.from({ length: 50 }, (_, index) => ({
     id: `category-${index}`, name: `分类 ${index + 1}`, path: `分类 ${index + 1}`, count: 1, children: [],
@@ -27,8 +27,13 @@ test('长页面和分类列表滚动时，账号区始终贴住窗口底部', as
   const items = Array.from({ length: 50 }, (_, index) => ({ ...books[0], id: `scroll-book-${index}` }));
   await page.route('**/api/v1/categories/tree', route => route.fulfill({ json: categories }));
   await page.route('**/api/v1/bookmarks?*', route => route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 50 } }));
+  // 账号入口已移到顶栏，侧栏底部现在是登录用户的 WebDAV 同步状态卡片，用登录身份验证它同样贴底。
+  await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { authenticated: true, owner: { id: 'owner', email: 'owner@example.test' } } }));
+  await page.route('**/api/v1/preferences', route => route.fulfill({ json: { theme: 'light', defaultEngine: 'google', defaultView: 'grid', expandedCategories: [] } }));
+  await page.route('**/api/v1/backups/sync-status', route => route.fulfill({ json: { configured: false, backupCount: 0, lastBackupAt: null, remoteUpdatedAt: null, dataUpdatedAt: null, directoryUrl: '' } }));
   await page.goto('/bookmarks');
   await expect(page.locator('.bookmark-tile')).toHaveCount(items.length);
+  await expect(page.getByRole('banner').getByRole('button', { name: '账号菜单' })).toBeVisible();
 
   if (isMobile) await page.getByRole('button', { name: '打开分类导航' }).click();
   const footer = page.locator('.side-bottom');
@@ -49,7 +54,7 @@ test('长页面和分类列表滚动时，账号区始终贴住窗口底部', as
   await expect.poll(() => categoryList.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   await expect(categoryList.getByRole('button', { name: /^分类 50/ })).toBeInViewport();
   await expectFooterAtBottom();
-  await expect(footer.getByRole('button', { name: '登录' })).toBeInViewport({ ratio: 1 });
+  await expect(footer.getByRole('button', { name: /未连接 · WebDAV/ })).toBeInViewport({ ratio: 1 });
 });
 
 async function expectBookmarkPopup(page: Page, click: () => Promise<unknown>, expectedUrl = books[0].url) {
