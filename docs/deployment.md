@@ -43,6 +43,36 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d api
 
 如只使用 HTTPS 域名，清空 `ALLOWED_ORIGINS` 并将 `ALLOW_INSECURE_HTTP` 设为 `false`。
 
+## 同一主机运行多套实例
+
+用独立数据库（或独立 schema）验证新版本时，同一个 Docker 主机上会同时存在两套 Linkora。有两处会互相干扰：
+
+**Cookie 不区分端口。** 浏览器按「主机 + 路径」存储 Cookie，`1.2.3.4:58888` 与 `1.2.3.4:58889` 共用同一个 `linkora_session`，两边登录会互相顶掉。给新实例单独命名即可隔离：
+
+```env
+COOKIE_NAME=linkora_session_newui
+```
+
+名字只能是字母、数字、下划线和连字符，长度 1 到 64，留空则使用默认值 `linkora_session`。
+
+**Nginx 镜像的上游写死为 `api:3000`。** 如果新 stack 的服务叫 `api-newui`，Docker DNS 会把 `api` 解析到同一网络上旧 stack 的容器，表现为登录时提示「请求来源不允许」（旧容器的 `SITE_URL` 与新站地址不符）。两种处理方式：
+
+- 推荐：新 stack 使用独立内部网络，Web 只接入内部网络，API 同时接入内部网络和数据库网络，服务名保持 `api`，与旧 stack 互不可见：
+
+  ```yaml
+  services:
+    api:
+      networks: [internal, postgres-net]
+    web:
+      networks: [internal]
+  networks:
+    internal:
+  ```
+
+- 或者挂载一份把 `proxy_pass` 改成 `api-newui:3000` 的 `nginx.conf` 覆盖 `/etc/nginx/conf.d/default.conf`。注意 Nginx 在启动时解析一次上游并缓存 IP，任何网络或服务名变更后都要 `docker compose up -d --force-recreate web`，`restart` 无效。
+
+另外，生产环境（`NODE_ENV=production`）缺少 `SITE_URL` 时 API 会直接启动失败并提示，不再回落到 `http://127.0.0.1:5173`——回落会让所有登录都返回「请求来源不允许」，难以定位。
+
 ## 图标数据与缓存
 
 API 镜像为运行用户 `node` 创建两个独立可写目录：`ICON_CACHE_DIR=/app/data/site-icons` 对应 `site_icons` 缓存卷，`ICON_UPLOAD_DIR=/app/data/icon-uploads` 对应 `icon_uploads` 用户上传卷。目录不可相同或嵌套，均不作为静态资源公开。自动抓取的 PNG/JPEG/WebP/ICO 成功缓存 30 天，失败或禁止结果冷却 24 小时；Dashboard PNG/WebP 依据固定上游提交按需缓存。

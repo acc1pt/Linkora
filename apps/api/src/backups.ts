@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, Body, Controller, Get, HttpException, Injectable, Module, OnModuleInit, Param, Post, Put, Req, Res, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Body, Controller, Get, HttpException, Injectable, Module, OnModuleInit, Param, Post, Put, Req, ServiceUnavailableException } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { Equals, IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUrl, MaxLength, MinLength, ValidateIf } from 'class-validator';
@@ -10,13 +10,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { open } from 'node:fs/promises';
-import type { Request, Response } from 'express';
+import type { Request } from 'express';
 import { AuthModule, AuthService, ControlAccess, Identity, type Viewer } from './auth';
 import { AppConfig } from './config';
 import { Database } from './database';
 import { IconUploads, IconUploadsModule } from './icon-uploads';
 
-import { BACKUP_NAME, manifestNames, readArchiveData, validateManifest, type BackupFile, type BackupManifest } from './backup-format';
+import { BACKUP_NAME, backupDataVersion, manifestNames, readArchiveData, validateManifest, type BackupFile, type BackupManifest } from './backup-format';
 import { stateFailure } from './backup-state';
 import { extractArchive } from './backup-restore';
 import { BackupWorkflow } from './backup-workflow';
@@ -51,14 +51,28 @@ export class BackupPreflightDto {
   @ApiProperty() @IsBoolean() restoreUploads!: boolean;
   @ApiProperty({ required: false, enum: ['preserve', 'backup'] }) @IsOptional() @IsIn(['preserve', 'backup']) accountMode?: 'preserve' | 'backup';
 }
+// 旧版客户端提交 confirmation: '覆盖当前数据'，新版改为勾选 confirmed: true。
+// 两个字段都保留，升级后仍停留在旧页面的浏览器不会因为字段缺失而恢复失败。
+export const RESTORE_CONFIRMATION = '覆盖当前数据';
+const CONFIRM_MESSAGE = '请先确认将覆盖当前数据';
+export const restoreConfirmed = (value: { confirmed?: unknown; confirmation?: unknown }) =>
+  value.confirmed === true || value.confirmation === RESTORE_CONFIRMATION;
 export class BackupRestoreDto extends BackupPreflightDto {
   @ApiProperty({ maxLength: 1024 }) @IsString() @MinLength(1) @MaxLength(1024) currentPassword!: string;
-  @ApiProperty({ enum: ['覆盖当前数据'] }) @Equals('覆盖当前数据', { message: '请输入“覆盖当前数据”确认恢复' }) confirmation!: string;
+  @ApiProperty({ type: Boolean, required: false, description: '勾选“我已了解恢复会覆盖当前数据”后为 true' })
+  @ValidateIf(object => object.confirmation === undefined)
+  @Equals(true, { message: CONFIRM_MESSAGE }) confirmed?: boolean;
+  @ApiProperty({ required: false, deprecated: true, enum: [RESTORE_CONFIRMATION], description: '旧版客户端的文字确认，仅用于兼容' })
+  @IsOptional() @IsString() @Equals(RESTORE_CONFIRMATION, { message: CONFIRM_MESSAGE }) confirmation?: string;
 }
 export class RestoreJobDto {
   @ApiProperty() @IsString() @MinLength(48) @MaxLength(48) preflightId!: string;
   @ApiProperty({ maxLength: 1024, required: false }) @IsOptional() @IsString() @MaxLength(1024) currentPassword?: string;
-  @ApiProperty({ enum: ['覆盖当前数据'] }) @Equals('覆盖当前数据') confirmation!: string;
+  @ApiProperty({ type: Boolean, required: false, description: '勾选“我已了解恢复会覆盖当前数据”后为 true' })
+  @ValidateIf(object => object.confirmation === undefined)
+  @Equals(true, { message: CONFIRM_MESSAGE }) confirmed?: boolean;
+  @ApiProperty({ required: false, deprecated: true, enum: [RESTORE_CONFIRMATION], description: '旧版客户端的文字确认，仅用于兼容' })
+  @IsOptional() @IsString() @Equals(RESTORE_CONFIRMATION, { message: CONFIRM_MESSAGE }) confirmation?: string;
 }
 export class RecoveryPreflightDto { @ApiProperty() @IsString() @MinLength(32) @MaxLength(32) recoveryId!: string; }
 export class SetupWebDavDto {
@@ -309,6 +323,26 @@ export class BackupsService implements OnModuleInit {
     return this.view(settings);
   }
 
+  // 侧栏同步状态：只读目录列表与最新一份清单，避免像 listBackups 那样逐个拉取全部清单。
+  // dataUpdatedAt 是本地数据最后改动时间，remoteUpdatedAt 是最新那份备份里数据的改动时间，
+  // 两者相等说明网盘上就是当前数据，前者更大说明备份之后又改过，后者更大说明远端比本地新。
+  async syncStatus() {
+    const [saved, owner] = await Promise.all([
+      this.db.webDavSettings.findUnique({ where: { id: SETTINGS_ID } }),
+      this.db.user.findFirst({ select: { contentUpdatedAt: true, createdAt: true } }),
+    ]);
+    // 刚升级或从旧备份恢复时还没有改动时间，退化为账号创建时间，避免侧栏显示「当前版本 —」。
+    const dataUpdatedAt = (owner?.contentUpdatedAt ?? owner?.createdAt)?.toISOString() || null;
+    if (!saved) return { configured: false, backupCount: 0, lastBackupAt: null, remoteUpdatedAt: null, dataUpdatedAt, directoryUrl: '' };
+    const settings = { directoryUrl: saved.directoryUrl, username: saved.username };
+    const password = decryptSecret(saved.passwordCiphertext, encryptionKey(this.config));
+    const names = await this.webdav.list(settings, password);
+    const latest = names[0] ? await this.webdav.manifest(settings, password, names[0]) : null;
+    // 旧版本写的清单没有 dataUpdatedAt，前端会退回用备份时间做两态判断。
+    const remoteUpdatedAt = latest?.metadata?.dataUpdatedAt || null;
+    return { configured: true, backupCount: names.length, lastBackupAt: latest?.createdAt || null, remoteUpdatedAt, dataUpdatedAt, directoryUrl: saved.directoryUrl };
+  }
+
   async saveSettings(viewer: Viewer, dto: WebDavSettingsDto, request: Request) {
     if (this.running) throw new BadRequestException('备份或恢复正在进行，请稍后重试');
     await this.auth.reauthenticate(viewer.ownerId!, dto.currentPassword, request);
@@ -377,8 +411,14 @@ export class BackupsService implements OnModuleInit {
       await extractArchive(this.config.pgRestorePath, databaseFile, archiveSql);
       const data = await readArchiveData(archiveSql);
       const [server] = await this.db.$queryRaw<{ version: string }[]>`SELECT current_setting('server_version') AS version`;
+      // 备份本身的时间（createdAt）总晚于数据最后改动的时间，拿它跟当前版本比会永远显示「远程更新」；
+      // 记下这份备份里数据的改动时间，侧栏才能直接判断两边是同一份数据、还是哪一边更新。
+      // 升级后还没写过数据时该列为空，退化为账号创建时间，与 sync-status 给「当前版本」的规则一致，
+      // 否则新备份也记不下版本，侧栏会一直停在「远程版本 未知」。
+      const snapshot = backupDataVersion(data.get('users')!.rows[0]);
       const metadata = { appVersion: this.config.appVersion, schemaVersion: data.get('_prisma_migrations')!.rows.filter(row => row.finished_at && !row.rolled_back_at).map(row => row.migration_name!).sort().at(-1) || 'unknown',
-        counts: { categories: data.get('categories')!.rows.length, bookmarks: data.get('bookmarks')!.rows.length, tags: data.get('tags')!.rows.length }, databaseVersion: server.version };
+        counts: { categories: data.get('categories')!.rows.length, bookmarks: data.get('bookmarks')!.rows.length, tags: data.get('tags')!.rows.length }, databaseVersion: server.version,
+        ...(snapshot ? { dataUpdatedAt: snapshot } : {}) };
       const manifest = { formatVersion: 1, createdAt, application: 'Linkora', metadata,
         database: 'PostgreSQL custom archive; restore with pg_restore; sessions and WebDAV settings data excluded, table schemas retained',
         includesUploads: dto.includeUploads, files };
@@ -417,26 +457,27 @@ export class BackupsService implements OnModuleInit {
     return { backups: backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt)), skipped, limited: names.length > 100 };
   }
 
-  restore(viewer: Viewer, dto: BackupRestoreDto, request: Request) { return this.workflow.legacyRestore(viewer, dto, request); }
+  restore(viewer: Viewer, dto: BackupRestoreDto, request: Request) {
+    return this.workflow.legacyRestore(viewer, { ...dto, confirmed: restoreConfirmed(dto) }, request);
+  }
 }
 
 @Controller('backups')
 class BackupsController {
-  constructor(private readonly backups: BackupsService, private readonly config: AppConfig) {}
+  constructor(private readonly backups: BackupsService) {}
   @Get() list() { return this.backups.listBackups(); }
-  @Post('restore') async restore(@Identity() viewer: Viewer, @Body() dto: BackupRestoreDto, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
-    const result = await this.backups.restore(viewer, dto, request);
-    response.clearCookie(this.config.cookieName, this.config.cookieOptionsFor(request));
-    return result;
+  @Post('restore') restore(@Identity() viewer: Viewer, @Body() dto: BackupRestoreDto, @Req() request: Request) {
+    return this.backups.restore(viewer, dto, request);
   }
   @Post('preflight') preflight(@Identity() viewer: Viewer, @Body() dto: BackupPreflightDto) { return this.backups.workflow.preflight(dto, viewer.ownerId!); }
   @Post('restore-jobs') start(@Identity() viewer: Viewer, @Body() dto: RestoreJobDto, @Req() request: Request) {
-    return this.backups.workflow.start(dto.preflightId, viewer.ownerId!, dto.currentPassword || '', dto.confirmation, request);
+    return this.backups.workflow.start(dto.preflightId, viewer.ownerId!, dto.currentPassword || '', restoreConfirmed(dto), request, viewer.tokenHash);
   }
   @ControlAccess() @Get('jobs/:id') job(@Param('id') id: string, @Req() request: Request) { return this.backups.workflow.job(id, request.get('x-restore-token') || ''); }
   @Get('recovery-points') recoveries() { return this.backups.workflow.recoveries(); }
   @Post('recovery-points/preflight') recovery(@Identity() viewer: Viewer, @Body() dto: RecoveryPreflightDto) { return this.backups.workflow.recoveryPreflight(dto.recoveryId, viewer.ownerId!); }
   @Get('webdav') getSettings() { return this.backups.getSettings(); }
+  @Get('sync-status') syncStatus() { return this.backups.syncStatus(); }
   @Put('webdav') saveSettings(@Identity() viewer: Viewer, @Body() dto: WebDavSettingsDto, @Req() request: Request) {
     return this.backups.saveSettings(viewer, dto, request);
   }
@@ -454,7 +495,7 @@ class SetupController {
   @Post('preflight') async preflight(@Body() dto: BackupPreflightDto, @Req() request: Request) {
     await this.backups.workflow.authorizeSetup(request); return this.backups.workflow.preflight({ ...dto, accountMode: 'backup' }, null);
   }
-  @Post('restore-jobs') start(@Body() dto: RestoreJobDto, @Req() request: Request) { return this.backups.workflow.start(dto.preflightId, null, '', dto.confirmation, request); }
+  @Post('restore-jobs') start(@Body() dto: RestoreJobDto, @Req() request: Request) { return this.backups.workflow.start(dto.preflightId, null, '', restoreConfirmed(dto), request); }
   @Post('recovery-points') async recoveries(@Req() request: Request) { await this.backups.workflow.authorizeSetup(request); return this.backups.workflow.recoveries(); }
   @Post('recovery-points/preflight') async recovery(@Body() dto: RecoveryPreflightDto, @Req() request: Request) {
     await this.backups.workflow.authorizeSetup(request); return this.backups.workflow.recoveryPreflight(dto.recoveryId, null);

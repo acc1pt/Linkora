@@ -31,7 +31,7 @@ export function configureHttp(app: INestApplication) {
   app.use((_req: unknown, res: Response, next: () => void) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
   app.useGlobalFilters(new ApiErrorFilter());
-  const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Linkora API').setVersion('1.0').addCookieAuth('linkora_session').build());
+  const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Linkora API').setVersion('1.0').addCookieAuth(process.env.COOKIE_NAME || 'linkora_session').build());
   for (const [path, item] of Object.entries(document.paths)) {
     for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
       const operation = item[method];

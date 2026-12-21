@@ -19,14 +19,16 @@
 | 方法与路径 | 用途 |
 |---|---|
 | `GET /health` | 应用及数据库就绪；验证环境额外含 `verification:true` |
-| `GET /home` | 星标常用、最近收藏、授权统计 |
-| `GET /categories/tree` | 分类树、路径、计数与继承私密状态 |
+| `GET /home` | 全部星标书签（单次最多 200 条）与授权统计 |
+| `GET /categories/tree` | 分类树、路径、计数与继承私密状态；`manualOrder` 表示该分类页面是否已保存过手动顺序 |
 | `GET /bookmarks` | 分页组合查询 |
 | `GET /bookmarks/:id` | 单条详情 |
 | `GET /tags` | 当前身份可见标签 |
 | `GET /preferences` | 所有者偏好 |
 
-列表参数：`categoryId`、`includeDescendants=true`、`keyword`（最多 500 字符）、`tagIds`（逗号分隔 UUID）、`favorite=true|false`、`privacy=all|private|public`、`sort=newest|oldest|title|frequent`、`page=1`、`pageSize=50`（最多 100）。多标签全部匹配。响应为 `{items,total,page,pageSize}`，遍历时按页读取，不把第一页当全库。
+列表参数：`categoryId`、`includeDescendants=true`、`keyword`（最多 500 字符）、`tagIds`（逗号分隔 UUID）、`favorite=true|false`、`privacy=all|private|public`、`sort=newest|oldest|title|frequent|custom`、`page=1`、`pageSize=50`（最多 100）。多标签全部匹配。响应为 `{items,total,page,pageSize}`，遍历时按页读取，不把第一页当全库。
+
+`sort=custom` 是分类页保存的手动顺序，必须同时带 `categoryId`（只传 `sort=custom` 会返回 400）；未指定 `sort` 时默认 `newest`，但分类已有手动顺序时网页端会默认使用 `custom`。
 
 查询词需要 URL 编码，可通过 Python `urllib.parse.urlencode` 构造路径，避免把中文、`&` 等直接拼进查询参数。访客返回的数量、标签和搜索结果都已授权过滤；私密 ID 与未知 ID 都返回 404。
 
@@ -43,7 +45,9 @@
 | `PATCH /bookmarks/:id` | 只传需变更字段；公开变化带修订号和确认 |
 | `DELETE /bookmarks/:id` | 永久删除，无请求体；事先核对用户授权 |
 | `POST /bookmarks/:id/visits` | 增加所有者访问次数，无请求体；查询不调用 |
-| `PATCH /preferences` | `theme=light|dark`、`defaultEngine=google|bing|baidu|duck|github`、`defaultView=list|grid`、`expandedCategories`（UUID 数组） |
+| `PATCH /preferences` | `theme=light|dark`、`defaultEngine=google|bing|baidu|duck|github`、`defaultView=list|grid`、`expandedCategories`（UUID 数组）、`quickOrder`（书签 UUID 数组，最多 200） |
+
+`quickOrder` 是首页“常用书签”的手动顺序，按数组先后排列，未列出的书签排在后面并保持原有顺序；传空数组即恢复默认顺序。服务端只校验 UUID 格式与数量，不校验书签是否存在，删除书签后残留的 ID 会被前端忽略。该字段随账号同步，不推进内容修订。
 
 `parentId:null` 表示根分类，`categoryId:null` 表示未分类。分类名最多 40、标题 200、URL 4096、简介 1000、备注 10000 字符。URL 必须为绝对 HTTP/HTTPS，可保存内网地址；服务端不抓取网页。标签为字符串数组，最多 20 个，每个 40 字符；去首尾空格、去空、忽略大小写去重。
 

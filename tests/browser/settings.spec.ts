@@ -9,7 +9,7 @@ async function mockSettings(page: Page, authenticated = false) {
     const data = path === '/setup/status' ? { required: false, restoring: false }
       : path === '/auth/me' ? authenticated ? { authenticated: true, owner: { id: 'owner-settings', email: 'owner@example.test' } } : { authenticated: false }
       : path === '/preferences' ? preferences
-      : path === '/home' ? { frequent: [], recent: [], counts: { bookmarks: 0, categories: 0, favorites: 0 } }
+      : path === '/home' ? { favorites: [], counts: { bookmarks: 0, categories: 0, favorites: 0 } }
       : path === '/backups/webdav' ? { configured: true, directoryUrl: 'https://dav.example.test/dav/test-backups', username: 'owner@example.test' }
       : path === '/bookmarks' ? { items: [], total: 0, page: 1, pageSize: 50 } : [];
     return route.fulfill({ json: data });

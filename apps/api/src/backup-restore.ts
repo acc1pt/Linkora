@@ -50,7 +50,11 @@ async function insertRows(tx: Transaction, schema: string, table: string, data: 
   }
 }
 
-export interface RestoreOptions { accountMode?: 'preserve' | 'backup'; expectedRevision?: number; expectedOwnerId?: string | null }
+export interface RestoreOptions {
+  accountMode?: 'preserve' | 'backup'; expectedRevision?: number; expectedOwnerId?: string | null;
+  // 恢复会清空会话表，保留发起恢复的这条会话可避免恢复后重新登录。
+  keepSessionTokenHash?: string;
+}
 export async function replaceDatabase(db: Database, tables: Map<string, ArchiveTable>, restoreUploads: boolean, options: RestoreOptions = {}) {
   return db.$transaction(async tx => {
     const [lock] = await tx.$queryRaw<{ acquired: boolean }[]>`SELECT pg_try_advisory_xact_lock(1279872594, 1) AS acquired`;
@@ -60,15 +64,21 @@ export async function replaceDatabase(db: Database, tables: Map<string, ArchiveT
     if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new BadRequestException('当前数据库 schema 不支持网页恢复');
     const qualified = [...RESTORE_TABLES, 'sessions'].map(table => '"' + schema + '"."' + table + '"').join(', ');
     await tx.$executeRawUnsafe('LOCK TABLE ' + qualified + ' IN ACCESS EXCLUSIVE MODE');
+    const kept = options.keepSessionTokenHash ? (await tx.$queryRawUnsafe<Record<string, string | null>[]>(
+      'SELECT token_hash, user_id::text AS user_id, csrf_token, expires_at::text AS expires_at FROM "' + schema + '"."sessions" WHERE token_hash = $1',
+      options.keepSessionTokenHash))[0] : undefined;
     const migrations = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT migration_name, checksum, finished_at::text, rolled_back_at::text FROM "' + schema + '"."_prisma_migrations"');
     tables = (await convertArchive(tables, migrations)).tables;
-    const [owner] = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT id::text, singleton::text, email, password_hash, content_revision::text, created_at::text FROM "' + schema + '"."users"');
+    const [owner] = await tx.$queryRawUnsafe<Record<string, string | null>[]>('SELECT id::text, singleton::text, email, password_hash, content_revision::text, created_at::text, content_updated_at::text FROM "' + schema + '"."users"');
     if (options.expectedOwnerId !== undefined && (owner?.id || null) !== options.expectedOwnerId || options.expectedRevision !== undefined && Number(owner?.content_revision || 0) !== options.expectedRevision) throw new ConflictException('检查后站点数据已改变，请重新检查备份');
     if (options.accountMode === 'preserve') {
       if (!owner) throw new BadRequestException('当前没有可保留的账号');
-      const sourceId = tables.get('users')!.rows[0].id;
-      const revision = Math.max(Number(owner.content_revision), Number(tables.get('users')!.rows[0].content_revision)) + 1;
-      tables.set('users', { ...tables.get('users')!, rows: [{ ...owner, content_revision: String(revision) }] });
+      const source = tables.get('users')!.rows[0], sourceId = source.id;
+      const revision = Math.max(Number(owner.content_revision), Number(source.content_revision)) + 1;
+      // 恢复后数据就是这份备份的内容，改动时间必须跟着数据走：保留恢复前的旧时间，
+      // 侧栏会拿它和远端比较，得出「备份之后又改过」的错误结论。老备份没有这个字段时记成现在。
+      const contentUpdatedAt = source.content_updated_at || new Date().toISOString();
+      tables.set('users', { ...tables.get('users')!, rows: [{ ...owner, content_revision: String(revision), content_updated_at: contentUpdatedAt }] });
       for (const [name, data] of tables) if (!['users', '_prisma_migrations'].includes(name)) {
         data.rows = data.rows.map(row => ({ ...row, ...(row.owner_id === sourceId ? { owner_id: owner.id } : {}), ...(row.user_id === sourceId ? { user_id: owner.id } : {}) }));
       }
@@ -89,6 +99,13 @@ export async function replaceDatabase(db: Database, tables: Map<string, ArchiveT
         await insertRows(tx, schema, table, data);
       }
     }
-    return { categories: tables.get('categories')!.rows.length, bookmarks: tables.get('bookmarks')!.rows.length };
+    const restoredOwnerId = tables.get('users')!.rows[0]?.id;
+    // 只有恢复后仍是同一个账号时才保留会话；跨账号恢复必须重新登录。
+    const sessionPreserved = Boolean(kept && restoredOwnerId && kept.user_id === restoredOwnerId);
+    if (sessionPreserved) {
+      await tx.$executeRawUnsafe('INSERT INTO "' + schema + '"."sessions" (token_hash, user_id, csrf_token, expires_at) VALUES ($1, $2::uuid, $3, $4::timestamptz)',
+        kept!.token_hash, restoredOwnerId, kept!.csrf_token, kept!.expires_at);
+    }
+    return { categories: tables.get('categories')!.rows.length, bookmarks: tables.get('bookmarks')!.rows.length, sessionPreserved };
   }, { timeout: 120_000, maxWait: 15_000 });
 }

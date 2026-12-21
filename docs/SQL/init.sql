@@ -1,5 +1,5 @@
 -- Linkora 全量初始化 SQL（PostgreSQL 16+）
--- 最新迁移：202612010003_webdav_settings
+-- 最新迁移：202612080001_content_updated_at
 -- 仅用于空数据库；包含当前全部业务表、枚举、索引及约束。
 -- 不插入账号或演示数据；Prisma 迁移登记步骤见本目录 README.md。
 
@@ -12,6 +12,7 @@ CREATE TABLE "users" (
     "email" VARCHAR(254) NOT NULL,
     "password_hash" TEXT NOT NULL,
     "content_revision" INTEGER NOT NULL DEFAULT 0,
+    "content_updated_at" TIMESTAMPTZ,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "users_pkey" PRIMARY KEY ("id")
@@ -92,6 +93,7 @@ CREATE TABLE "user_preferences" (
     "category_font_size" INTEGER NOT NULL DEFAULT 12,
     "show_workspace" BOOLEAN NOT NULL DEFAULT true,
     "workspace_items" TEXT[] NOT NULL DEFAULT ARRAY['home', 'all', 'starred', 'private']::TEXT[],
+    "quick_order" UUID[] NOT NULL DEFAULT ARRAY[]::UUID[],
 
     CONSTRAINT "user_preferences_pkey" PRIMARY KEY ("user_id")
 );

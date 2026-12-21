@@ -94,15 +94,21 @@ export class HomeModule {}
 class PreferencesController {
   constructor(private readonly db: Database) {}
   private fields(value: { theme: string; defaultEngine: string; defaultView: string; expandedCategories: string[];
-    bookmarkFontSize: number; categoryFontSize: number; showWorkspace: boolean; workspaceItems: string[] }) {
+    bookmarkFontSize: number; categoryFontSize: number; showWorkspace: boolean; workspaceItems: string[]; quickOrder: string[] }) {
     return { theme: value.theme, defaultEngine: value.defaultEngine, defaultView: value.defaultView, expandedCategories: value.expandedCategories,
-      bookmarkFontSize: value.bookmarkFontSize, categoryFontSize: value.categoryFontSize, showWorkspace: value.showWorkspace, workspaceItems: value.workspaceItems };
+      bookmarkFontSize: value.bookmarkFontSize, categoryFontSize: value.categoryFontSize, showWorkspace: value.showWorkspace, workspaceItems: value.workspaceItems,
+      quickOrder: value.quickOrder };
   }
   @Get() async get(@Identity() viewer: Viewer) {
     return this.fields(await this.db.userPreferences.upsert({ where: { userId: viewer.ownerId! }, create: { userId: viewer.ownerId! }, update: {} }));
   }
   @Patch() async update(@Identity() viewer: Viewer, @Body() dto: PreferencesDto) {
-    return this.fields(await this.db.userPreferences.upsert({ where: { userId: viewer.ownerId! }, create: { userId: viewer.ownerId!, ...dto }, update: dto }));
+    const saved = this.db.userPreferences.upsert({ where: { userId: viewer.ownerId! }, create: { userId: viewer.ownerId!, ...dto }, update: dto });
+    // 偏好设置同样进入备份，因此与内容改动一样刷新「最近改动时间」，侧栏才能提示待备份。
+    // 例外是展开/折叠分类：那只是浏览状态，点开目录就把数据标成待备份会让提示失去意义。
+    if (Object.keys(dto).every(key => key === 'expandedCategories')) return this.fields(await saved);
+    const [value] = await this.db.$transaction([saved, this.db.user.update({ where: { id: viewer.ownerId! }, data: { contentUpdatedAt: new Date() } })]);
+    return this.fields(value);
   }
 }
 @Module({ controllers: [PreferencesController] })

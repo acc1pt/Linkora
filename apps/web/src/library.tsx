@@ -45,7 +45,9 @@ export function LibraryPage() {
   const category = app.flatCategories.find(item => item.id === categoryId);
   const urlSort = params.get('sort');
   const rememberedSort = categoryId ? app.categorySorts.get(categoryId) : undefined;
-  const requestedSort = isBookmarkSort(urlSort) ? urlSort : rememberedSort ?? 'newest';
+  // 分类里排过序就默认用手动顺序；用户显式选过其它排序时仍尊重他的选择，网址参数优先级最高。
+  const fallbackSort = category?.manualOrder ? 'custom' : 'newest';
+  const requestedSort = isBookmarkSort(urlSort) ? urlSort : rememberedSort ?? fallbackSort;
   const sortValue = requestedSort === 'custom' && !categoryId ? 'newest' : requestedSort;
   const manualSort = sortValue === 'custom';
   if (category?.parentId) requestParams.set('includeDescendants', 'false');

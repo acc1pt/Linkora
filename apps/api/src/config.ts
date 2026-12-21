@@ -3,9 +3,26 @@ import type { Request } from 'express';
 import { relative, resolve, sep } from 'node:path';
 import { persistentSecret } from './backup-state';
 
+// 生产环境留空会让来源校验全部失败，且报错只显示「请求来源不允许」，很难定位，所以启动时就拒绝。
+function siteUrl() {
+  const value = process.env.SITE_URL?.trim();
+  if (value) return new URL(value);
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('生产环境必须设置 SITE_URL（浏览器实际访问的完整地址，含协议和端口）');
+  }
+  return new URL('http://127.0.0.1:5173');
+}
+
+// 同一台主机上跑多套实例时，Cookie 不区分端口，需要靠不同的名字隔离登录态。
+function cookieName() {
+  const value = process.env.COOKIE_NAME || 'linkora_session';
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw new Error('COOKIE_NAME 只能包含字母、数字、下划线和连字符，长度 1 至 64');
+  return value;
+}
+
 @Injectable()
 export class AppConfig {
-  readonly siteUrl = new URL(process.env.SITE_URL || 'http://127.0.0.1:5173');
+  readonly siteUrl = siteUrl();
   readonly allowedOrigins = [this.siteUrl, ...(process.env.ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean).map(value => {
     const url = new URL(value);
     if (!['http:', 'https:'].includes(url.protocol) || url.hostname.includes('*') || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
@@ -24,7 +41,7 @@ export class AppConfig {
   readonly pgRestorePath = process.env.PG_RESTORE_PATH || 'pg_restore';
   readonly iconCacheDir = process.env.ICON_CACHE_DIR || resolve(process.cwd(), '.cache/site-icons');
   readonly iconUploadDir = process.env.ICON_UPLOAD_DIR || resolve(process.cwd(), '.data/icon-uploads');
-  readonly cookieName = 'linkora_session';
+  readonly cookieName = cookieName();
   readonly cookieOptions = { httpOnly: true, secure: this.siteUrl.protocol === 'https:', sameSite: 'lax' as const, path: '/api' };
 
   cookieOptionsFor(request: Request) {

@@ -1,0 +1,65 @@
+/* 侧栏 · WebDAV 同步状态（紧凑单卡，位于分类列表下方） */
+.vault-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: var(--sub);
+  color: var(--text);
+  text-align: left;
+  transition: background var(--dur-micro), border-color var(--dur-micro);
+}
+.vault-control:hover { background: var(--hover); border-color: var(--border); }
+.sync-lines { display: block; min-width: 0; flex: 1; }
+.vault-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vault-sub {
+  display: block;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--faint);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vault-chevron { width: 12px; height: 12px; color: var(--faint); flex-shrink: 0; }
+/* 指示灯的光晕与圆心都画在 10px 方框内：外发光（box-shadow）会越过内容列左边界，
+   而 .vault-label 为了文字省略号带 overflow: hidden，会把光晕左侧裁成一条直边。 */
+.sync-dot { position: relative; width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  background: color-mix(in srgb, var(--faint) 18%, transparent); }
+.sync-dot::after { content: ''; position: absolute; inset: 2px; border-radius: 50%; background: var(--faint); }
+.sync-ok .sync-dot { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.sync-ok .sync-dot::after { background: var(--ok); }
+/* 备份之后还有改动：用暖色提示需要再备份一次。 */
+.sync-pending .sync-dot { background: color-mix(in srgb, var(--warm) 18%, transparent); }
+.sync-pending .sync-dot::after { background: var(--warm); }
+.sync-pending .vault-label { color: var(--warm); }
+/* 远端比本地新（例如恢复过更早的备份，或别的实例往同一目录备份过）。
+   主色和「已备份」的绿色在 10px 圆点上几乎分不出来，所以这里改成空心圈，靠形状区分。 */
+.sync-ahead .sync-dot { background: transparent; box-shadow: inset 0 0 0 2px var(--primary); }
+.sync-ahead .sync-dot::after { display: none; }
+.sync-ahead .vault-label { color: var(--primary); }
+/* 需要下一步时（远端更新、旧版本清单）多一行，其他状态保持三行高度。 */
+.vault-sub.sync-hint { color: var(--muted); font-weight: 600; }
+.sync-ahead .sync-hint { color: var(--primary); }
+.sync-loading .sync-dot { background: color-mix(in srgb, var(--primary) 18%, transparent); animation: sync-pulse 1.2s ease-in-out infinite; }
+.sync-loading .sync-dot::after { background: var(--primary); }
+.sync-error { border-color: var(--danger-border); }
+.sync-error .sync-dot { background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.sync-error .sync-dot::after { background: var(--danger); }
+.sync-error .vault-label { color: var(--danger); }
+@keyframes sync-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }

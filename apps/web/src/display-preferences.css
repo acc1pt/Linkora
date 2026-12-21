@@ -7,16 +7,14 @@
 
 .shell .bookmark-name strong,
 .shell .tile-name > a,
-.shell .quick-item strong,
-.shell .recent-name strong {
+.shell .quick-item strong {
   font-size: var(--bookmark-font-size);
   line-height: 1.45;
 }
 
 .shell .tree-main,
 .shell .bookmark-row .bookmark-category,
-.shell .tile-bottom > span,
-.shell .recent-cat {
+.shell .tile-bottom > span {
   font-size: var(--category-font-size);
   line-height: 1.45;
 }
@@ -30,12 +28,6 @@
 .shell .quick-item {
   height: auto;
   min-height: 61px;
-}
-
-.shell .recent-row {
-  height: auto;
-  min-height: 49px;
-  padding-block: 4px;
 }
 
 .display-preferences {

@@ -2,14 +2,13 @@ import { useId, useState } from 'react';
 import { Button, Icon, Loading, Modal, QueryError } from './components';
 import { DisplayPreferences } from './display-preferences';
 import { BackupSettings } from './backup-dialog';
-import { useApp } from './state';
+import { useApp, type SettingsSection } from './state';
 import './settings.css';
 
-type Section = 'appearance' | 'backups';
-export function SettingsDialog() {
+export function SettingsDialog({ initialSection = 'appearance' }: { initialSection?: SettingsSection }) {
   const app = useApp(), uid = useId();
-  const [section, setSection] = useState<Section>('appearance');
-  const [visitedBackups, setVisitedBackups] = useState(false);
+  const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [visitedBackups, setVisitedBackups] = useState(initialSection === 'backups');
   const [appearanceDirty, setAppearanceDirty] = useState(false), [connectionDirty, setConnectionDirty] = useState(false);
   const [appearanceBusy, setAppearanceBusy] = useState(false), [backupBusy, setBackupBusy] = useState(false);
   const [exit, setExit] = useState<{ action: () => void } | null>(null);

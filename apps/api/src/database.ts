@@ -23,7 +23,7 @@ export class Database extends PrismaClient implements OnModuleInit, OnModuleDest
         SELECT content_revision AS "contentRevision" FROM users WHERE id = ${ownerId}::uuid FOR UPDATE`;
       if (!owner) throw new ConflictException('所有者不存在');
       const result = await work(tx, owner.contentRevision);
-      await tx.user.update({ where: { id: ownerId }, data: { contentRevision: { increment: 1 } } });
+      await tx.user.update({ where: { id: ownerId }, data: { contentRevision: { increment: 1 }, contentUpdatedAt: new Date() } });
       return result;
     }, { timeout: 15000 });
   }

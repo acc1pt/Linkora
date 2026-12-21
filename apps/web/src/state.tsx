@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -7,7 +7,9 @@ import { defaults, flattenCategories, isBookmarkSort, normalizePreferences, type
 import { IconGeneration } from './icon-generation';
 
 export interface ConfirmOptions { title: string; description: string; impact?: Impact; label?: string; danger?: boolean }
-export type ActiveDialog = null | { kind: 'login' | 'account' | 'manager' | 'settings' } | { kind: 'category'; category?: Category; parentId?: string | null };
+export type SettingsSection = 'appearance' | 'backups';
+export type ActiveDialog = null | { kind: 'login' | 'account' | 'manager' } | { kind: 'settings'; section?: SettingsSection }
+  | { kind: 'category'; category?: Category; parentId?: string | null };
 const addressModeKey = 'linkora.bookmark.addressMode';
 const categorySortsKey = 'linkora.bookmark.categorySorts';
 
@@ -142,8 +144,22 @@ function useAppState() {
   const preferencesQuery = useQuery({ queryKey: ['data', scope, 'preferences'], enabled: ready && identity.authenticated,
     queryFn: ({ signal }) => call<Preferences>('/preferences', { signal }) });
   const [guest, setGuest] = useState(guestPreferences);
-  const preferences = { ...normalizePreferences(identity.authenticated ? preferencesQuery.data || defaults : guest), defaultView: guest.defaultView };
-  useEffect(() => { document.documentElement.dataset.theme = preferences.theme; }, [preferences.theme]);
+  // 缓存归一化结果：否则每次渲染都会生成新对象与新数组，导致全树重渲染、首页顺序每次重算。
+  const preferences = useMemo(() => ({ ...normalizePreferences(identity.authenticated ? preferencesQuery.data || defaults : guest), defaultView: guest.defaultView }),
+    [identity.authenticated, preferencesQuery.data, guest]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences.theme;
+    // 浏览器地址栏配色跟随应用主题，而不是只看系统深浅：收起 index.html 的两条 media meta，只留一条。
+    const metas = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+    if (!metas.length) return;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    const [first] = metas;
+    first.removeAttribute('media');
+    if (bg) first.content = bg;
+    metas.slice(1).forEach(meta => meta.remove());
+  }, [preferences.theme]);
+  const preferencesWrites = useRef<Promise<unknown>>(Promise.resolve());
+  const preferencesRevision = useRef(0);
   const updatePreferences = async (patch: Partial<Preferences>) => {
     if (!identity.authenticated || patch.defaultView) {
       const next = { ...guest, ...(identity.authenticated ? { defaultView: patch.defaultView! } : patch) };
@@ -152,12 +168,31 @@ function useAppState() {
     }
     if (!identity.authenticated) return true;
     const key = ['data', scope, 'preferences'];
-    const old = preferences;
-    client.setQueryData(key, { ...old, ...patch });
-    try { client.setQueryData(key, await call<Preferences>('/preferences', { method: 'PATCH', body: patch })); return true; }
-    catch (error) { if (!(error instanceof StaleSessionError)) { client.setQueryData(key, old); toast.error(errorMessage(error)); } return false; }
+    // 乐观更新必须立即生效：键盘连续移动时若等上一笔请求返回再改缓存，下一次移动会基于旧顺序计算而丢步。
+    // 请求仍然串行，只有最后一次写入的响应才会覆盖缓存，避免中间响应把后续改动回退。
+    const revision = ++preferencesRevision.current;
+    const before = client.getQueryData<Preferences>(key) ?? preferences;
+    client.setQueryData(key, { ...before, ...patch });
+    const write = async () => {
+      try {
+        const saved = await call<Preferences>('/preferences', { method: 'PATCH', body: patch });
+        if (revision === preferencesRevision.current) client.setQueryData(key, saved);
+        return true;
+      } catch (error) {
+        if (!(error instanceof StaleSessionError)) {
+          if (revision === preferencesRevision.current) client.setQueryData(key, before);
+          else void client.invalidateQueries({ queryKey: key });
+          toast.error(errorMessage(error));
+        }
+        return false;
+      }
+    };
+    const result = preferencesWrites.current.then(write, write);
+    preferencesWrites.current = result.catch(() => undefined);
+    return result;
   };
   const refresh = useCallback(() => client.invalidateQueries({ queryKey: ['data', scope] }), [client, scope]);
+  const refreshSyncStatus = useCallback(() => client.invalidateQueries({ queryKey: ['data', scope, 'sync-status'] }), [client, scope]);
   const login = async (email: string, password: string, sessionDays: number | null) => {
     const next = await call<Identity>('/auth/login', { method: 'POST', body: { email, password, sessionDays } });
     resetRequests(); await client.cancelQueries(); previousScope.current = next.owner!.id;
@@ -167,10 +202,20 @@ function useAppState() {
     try { await call('/auth/logout', { method: 'POST' }); expire(); navigate('/home'); toast.success('已退出登录'); }
     catch (error) { if (!(error instanceof StaleSessionError)) toast.error(errorMessage(error)); }
   };
-  const finishRestore = () => {
-    pendingRestoreLogin.current = scope !== 'guest'; expire(); navigate('/home');
-    if (scope === 'guest') setDialog({ kind: 'login' });
-    toast.success('数据已恢复，请使用恢复结果中的账号重新登录');
+  const finishRestore = (sessionPreserved: boolean) => {
+    resetRequests();
+    if (!sessionPreserved) {
+      pendingRestoreLogin.current = scope !== 'guest';
+      expire(); navigate('/home');
+      if (scope === 'guest') setDialog({ kind: 'login' });
+      toast.success('数据已恢复，请使用恢复结果中的账号重新登录');
+      return;
+    }
+    setDialog(null);
+    void client.invalidateQueries();
+    void refetchIdentity();
+    navigate('/bookmarks');
+    toast.success('数据已恢复');
   };
   useEffect(() => {
     if (!ready || identity.authenticated) return;
@@ -185,9 +230,11 @@ function useAppState() {
   const openManager = () => identity.authenticated ? setDialog({ kind: 'manager' }) : openLogin();
   const addBookmark = () => {
     if (!identity.authenticated) return openLogin();
-    const defaultCategoryId = matchPath('/bookmarks', location.pathname)
-      ? new URLSearchParams(location.search).get('categoryId') : null;
-    navigate('/bookmarks/new', { state: { defaultCategoryId } });
+    const onLibrary = matchPath('/bookmarks', location.pathname);
+    const search = onLibrary ? location.search : '';
+    const defaultCategoryId = new URLSearchParams(search).get('categoryId');
+    // 带上来源地址（含当前分类与筛选），取消或返回时回到原处，而不是总回到全部书签。
+    navigate('/bookmarks/new', { state: { defaultCategoryId, from: `${location.pathname}${search}` } });
   };
   const saveWithPreview = async <T,>(resource: 'categories' | 'bookmarks', id: string, payload: unknown) => {
     const impact = await call<Impact>(`/${resource}/${id}/preview`, { method: 'POST', body: payload });
@@ -198,7 +245,7 @@ function useAppState() {
   return { identity, identityQuery, scope, ready, call, addressMode, updateAddressMode, categorySorts, rememberCategorySort, iconGeneration, reloadIcons, iconJob: iconJobId ? iconJobQuery.data : undefined,
     iconJobId, startingIcons, startIconRefresh, dismissIconJob: () => setIconTask(null), categoriesQuery, categories: categoriesQuery.data || [],
     flatCategories: flattenCategories(categoriesQuery.data || []), homeQuery, tagsQuery, preferences, preferencesQuery,
-    updatePreferences, refresh, login, logout, finishRestore, dialog, confirmation, setDialog, closeDialog, confirm, openLogin, openCategory, openManager, addBookmark, saveWithPreview };
+    updatePreferences, refresh, refreshSyncStatus, login, logout, finishRestore, dialog, confirmation, setDialog, closeDialog, confirm, openLogin, openCategory, openManager, addBookmark, saveWithPreview };
 }
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试';

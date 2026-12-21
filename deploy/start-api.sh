@@ -12,7 +12,11 @@ if [ "$(id -u)" = "0" ]; then
       echo "start-api: 无法创建数据目录 $directory，容器停止。" >&2
       exit 1
     fi
-    if [ "$(stat -c %u "$directory")" != "1000" ] || [ "$(stat -c %g "$directory")" != "1000" ]; then
+    # Only the top-level owner is not enough: docker exec runs as root and can leave root-owned
+    # files (setup.token, webdav.key) inside an otherwise correctly owned directory, which then
+    # makes the uid 1000 server fail with EACCES on read. Look for any offending entry first.
+    if [ "$(stat -c %u "$directory")" != "1000" ] || [ "$(stat -c %g "$directory")" != "1000" ] \
+      || [ -n "$(find "$directory" \( ! -user 1000 -o ! -group 1000 \) -print -quit)" ]; then
       echo "start-api: 修正数据目录属主 $directory -> 1000:1000"
       if ! chown -R 1000:1000 "$directory"; then
         echo "start-api: 无法修改 $directory 的属主（只读挂载、NFS root_squash 或 SELinux 标签？），容器停止。" >&2

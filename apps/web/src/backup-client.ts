@@ -1,7 +1,7 @@
 import type { RequestOptions } from './api';
 export type BackupCall = <T>(path: string, options?: RequestOptions) => Promise<T>;
 export interface WebDavSettings { configured: boolean; directoryUrl: string; username: string; verificationWarning?: string }
-export interface BackupEntry { manifestName: string; createdAt: string; includesUploads: boolean; size: number; metadata?: { appVersion: string; schemaVersion: string; counts: { categories: number; bookmarks: number; tags: number } } }
+export interface BackupEntry { manifestName: string; createdAt: string; includesUploads: boolean; size: number; metadata?: { appVersion: string; schemaVersion: string; counts: { categories: number; bookmarks: number; tags: number }; dataUpdatedAt?: string } }
 export interface BackupList { backups: BackupEntry[]; skipped: number; limited: boolean }
 export interface RecoveryPoint { id: string; createdAt: string; reason: string; email: string | null; categories: number; bookmarks: number; size: number }
 export interface Preflight {
@@ -12,7 +12,7 @@ export interface Preflight {
 }
 export interface RestoreJob {
   id: string; state: 'running' | 'completed' | 'failed' | 'interrupted'; phase: string; progress: number; updatedAt: string;
-  recoveryId?: string; result?: { email: string; categories: number; bookmarks: number; accountMode: string }; error?: string;
+  recoveryId?: string; result?: { email: string; categories: number; bookmarks: number; accountMode: string; sessionPreserved?: boolean }; error?: string;
 }
 export interface RestoreReceipt extends RestoreJob { token: string }
 const receiptKey = 'linkora.restore.receipt';

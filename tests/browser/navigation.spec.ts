@@ -12,14 +12,14 @@ test.beforeEach(async ({ context }) => {
     const book = bookmarks.find(book => path.endsWith('/bookmarks/' + book.id));
     if (book && route.request().method() === 'PATCH') Object.assign(book, route.request().postDataJSON());
     const data = path.endsWith('/auth/me') ? { authenticated: false }
-      : path.endsWith('/home') ? { frequent: [], recent: [], counts: { bookmarks: 3, categories: 1, favorites: 0 } }
+      : path.endsWith('/home') ? { favorites: [], counts: { bookmarks: 3, categories: 1, favorites: 0 } }
       : path.endsWith('/categories/tree') ? [{ id: 'category', name: '测试分类', path: '测试分类', count: 3, children: [] }]
       : path.endsWith('/bookmarks') ? { items: bookmarks, total: 3, page: 1, pageSize: 50 } : book || [];
     return route.fulfill({ json: data });
   });
 });
 
-test('长页面和分类列表滚动时，账号区始终贴住窗口底部', async ({ page, isMobile }) => {
+test('长页面和分类列表滚动时，侧栏底部的同步状态始终贴住窗口底部', async ({ page, isMobile }) => {
   if (!isMobile) await page.setViewportSize({ width: 1920, height: 1080 });
   const categories = Array.from({ length: 50 }, (_, index) => ({
     id: `category-${index}`, name: `分类 ${index + 1}`, path: `分类 ${index + 1}`, count: 1, children: [],
@@ -27,8 +27,13 @@ test('长页面和分类列表滚动时，账号区始终贴住窗口底部', as
   const items = Array.from({ length: 50 }, (_, index) => ({ ...books[0], id: `scroll-book-${index}` }));
   await page.route('**/api/v1/categories/tree', route => route.fulfill({ json: categories }));
   await page.route('**/api/v1/bookmarks?*', route => route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 50 } }));
+  // 账号入口已移到顶栏，侧栏底部现在是登录用户的 WebDAV 同步状态卡片，用登录身份验证它同样贴底。
+  await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { authenticated: true, owner: { id: 'owner', email: 'owner@example.test' } } }));
+  await page.route('**/api/v1/preferences', route => route.fulfill({ json: { theme: 'light', defaultEngine: 'google', defaultView: 'grid', expandedCategories: [] } }));
+  await page.route('**/api/v1/backups/sync-status', route => route.fulfill({ json: { configured: false, backupCount: 0, lastBackupAt: null, remoteUpdatedAt: null, dataUpdatedAt: null, directoryUrl: '' } }));
   await page.goto('/bookmarks');
   await expect(page.locator('.bookmark-tile')).toHaveCount(items.length);
+  await expect(page.getByRole('banner').getByRole('button', { name: '账号菜单' })).toBeVisible();
 
   if (isMobile) await page.getByRole('button', { name: '打开分类导航' }).click();
   const footer = page.locator('.side-bottom');
@@ -49,7 +54,7 @@ test('长页面和分类列表滚动时，账号区始终贴住窗口底部', as
   await expect.poll(() => categoryList.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   await expect(categoryList.getByRole('button', { name: /^分类 50/ })).toBeInViewport();
   await expectFooterAtBottom();
-  await expect(footer.getByRole('button', { name: '登录' })).toBeInViewport({ ratio: 1 });
+  await expect(footer.getByRole('button', { name: /未连接 · WebDAV/ })).toBeInViewport({ ratio: 1 });
 });
 
 async function expectBookmarkPopup(page: Page, click: () => Promise<unknown>, expectedUrl = books[0].url) {
@@ -229,9 +234,9 @@ test('统一地址切换保留单地址回退、原生链接和浏览器记忆',
   await expect(page.getByRole('link', { name: books[0].title, exact: true })).toHaveAttribute('href', books[0].url2!);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath('secondary-url-library.png') });
-  await context.route('**/api/v1/home', route => route.fulfill({ json: { frequent: [books[0]], recent: books.slice(0, 2), counts: { bookmarks: 3, categories: 1, favorites: 1 } } }));
+  await context.route('**/api/v1/home', route => route.fulfill({ json: { favorites: [books[0]], counts: { bookmarks: 3, categories: 1, favorites: 1 } } }));
   await page.goto('/home');
-  for (const selector of ['.quick-item', '.recent-row']) {
+  for (const selector of ['.quick-item']) {
     const link = page.locator(selector).filter({ hasText: books[0].title });
     await expect(link).toHaveAttribute('href', books[0].url2!);
     await expect(link).toContainText('alternate.example.test');

@@ -1,11 +1,11 @@
 import { useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, ArrowRight, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, ChevronUp, Download, ExternalLink, Filter, Folder, FolderPlus, Github, GripVertical, Grid2X2, Link as LinkIcon, List, LoaderCircle, Lock, LogOut, Menu, Moon, MoreHorizontal, Move, Plus, Save, Search, Settings, ShieldCheck, Star, Sun, Tag, Trash2, Unlock, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark as BookmarkIcon, Check, ChevronDown, ChevronRight, ChevronUp, CloudUpload, Download, ExternalLink, Filter, Folder, FolderPlus, Github, GripVertical, Grid2X2, Link as LinkIcon, List, LoaderCircle, Lock, LogOut, Menu, Moon, MoreHorizontal, Move, Plus, Save, Search, Settings, ShieldCheck, Star, Sun, Tag, Trash2, Unlock, X } from 'lucide-react';
 import { domain } from './types';
 import { APP_NAME } from './constants';
 import { IconGeneration } from './icon-generation';
 
-const icons = { back: ArrowLeft, arrow: ArrowRight, bookmark: BookmarkIcon, check: Check, up: ChevronUp, down: ChevronDown, right: ChevronRight, download: Download, external: ExternalLink, filter: Filter, folder: Folder, folderPlus: FolderPlus, github: Github, drag: GripVertical, grid: Grid2X2, link: LinkIcon, list: List, loading: LoaderCircle, lock: Lock, logout: LogOut, menu: Menu, moon: Moon, more: MoreHorizontal, move: Move, plus: Plus, save: Save, search: Search, settings: Settings, shield: ShieldCheck, star: Star, sun: Sun, tag: Tag, trash: Trash2, unlock: Unlock, x: X };
+const icons = { back: ArrowLeft, arrow: ArrowRight, bookmark: BookmarkIcon, check: Check, cloud: CloudUpload, up: ChevronUp, down: ChevronDown, right: ChevronRight, download: Download, external: ExternalLink, filter: Filter, folder: Folder, folderPlus: FolderPlus, github: Github, drag: GripVertical, grid: Grid2X2, link: LinkIcon, list: List, loading: LoaderCircle, lock: Lock, logout: LogOut, menu: Menu, moon: Moon, more: MoreHorizontal, move: Move, plus: Plus, save: Save, search: Search, settings: Settings, shield: ShieldCheck, star: Star, sun: Sun, tag: Tag, trash: Trash2, unlock: Unlock, x: X };
 export function Icon({ name, className = '' }: { name: keyof typeof icons; className?: string }) {
   const Component = icons[name];
   return <Component className={`icon ${className}`} aria-hidden="true" />;
@@ -32,7 +32,8 @@ function SiteIconBody({ title, url, bookmarkId, generation }: { title: string; u
   const host = domain(url);
   let fallbackHost = '';
   try { fallbackHost = new URL(url).hostname.replace(/^www\./, ''); } catch { /* Invalid or empty URLs use the application initial. */ }
-  const colors = ['#8976db', '#56a6cf', '#429f91', '#cf9874', '#b47eb0', '#b39b63'];
+  // 与莫兰迪灰绿主色协调的柔和色板；每档都保证白色首字母 ≥4.5:1。
+  const colors = ['#667a6f', '#647884', '#886f63', '#77728e', '#7f7557', '#6e7964'];
   const color = colors[[...host].reduce((sum, char) => sum + char.charCodeAt(0), 0) % colors.length];
   const fallback = Array.from(title.trim())[0]?.toLocaleUpperCase() || Array.from(fallbackHost)[0]?.toLocaleUpperCase() || APP_NAME[0];
   return <span className={`fav-ico${loaded ? ' image-loaded' : ''}`} style={{ '--favicon-bg': color } as CSSProperties} aria-hidden="true">

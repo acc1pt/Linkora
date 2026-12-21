@@ -23,7 +23,7 @@ async function openRestore() {
 }
 async function confirm() {
   await userEvent.type(screen.getByLabelText('验证当前 Linkora 密码'), 'current-password');
-  await userEvent.type(screen.getByLabelText('输入“覆盖当前数据”确认'), '覆盖当前数据');
+  await userEvent.click(screen.getByLabelText('我已了解恢复会覆盖当前数据'));
   await userEvent.click(screen.getByRole('button', { name: '确认恢复并覆盖' }));
 }
 
@@ -88,9 +88,20 @@ describe('恢复前检查', () => {
     render(<RestoreFlow call={callMock} fresh onDone={() => undefined} />);
     await userEvent.click(screen.getByRole('button', { name: '读取备份列表' }));
     await userEvent.click(await screen.findByRole('button', { name: '检查备份与版本' }));
-    expect(await screen.findByLabelText('输入“覆盖当前数据”确认')).toBeInTheDocument();
+    expect(await screen.findByLabelText('我已了解恢复会覆盖当前数据')).toBeInTheDocument();
     expect(screen.queryByLabelText('验证当前 Linkora 密码')).not.toBeInTheDocument();
     expect(callMock).toHaveBeenLastCalledWith('/setup/preflight', expect.objectContaining({ body: expect.objectContaining({ accountMode: 'backup' }) }));
+  });
+  it('提交的 confirmed 来自勾选框而不是硬编码', async () => {
+    callMock.mockResolvedValueOnce(list).mockResolvedValueOnce({ ...preview, accountMode: 'backup' }).mockResolvedValueOnce(receipt);
+    render(<RestoreFlow call={callMock} fresh onDone={() => undefined} />);
+    await userEvent.click(screen.getByRole('button', { name: '读取备份列表' }));
+    await userEvent.click(await screen.findByRole('button', { name: '检查备份与版本' }));
+    const box = await screen.findByLabelText('我已了解恢复会覆盖当前数据');
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole('button', { name: '确认恢复并覆盖' }));
+    await waitFor(() => expect(callMock).toHaveBeenLastCalledWith('/setup/restore-jobs', expect.objectContaining({ body: expect.objectContaining({ confirmed: true }) })));
   });
   it('本地恢复点可以独立读取，不需要连接 WebDAV', async () => {
     callMock.mockResolvedValueOnce({ configured: false, directoryUrl: '', username: '' }).mockResolvedValueOnce([{ id: 'b'.repeat(32), createdAt: backup.createdAt, email: 'old@example.test', categories: 5, bookmarks: 20, size: 1234 }]);
@@ -109,7 +120,7 @@ it('密码错误保持登录和检查结果，正确重试后通过独立凭证�
     .mockResolvedValueOnce({ ok: true, status: 201, json: async () => preview })
     .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ code: 'REAUTHENTICATION_FAILED', message: '当前 Linkora 密码不正确，请重新输入' }) })
     .mockResolvedValueOnce({ ok: true, status: 201, json: async () => receipt })
-    .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...receipt, token: undefined, state: 'completed', phase: '恢复完成，请重新登录', progress: 100, result: { email: preview.email, categories: 10, bookmarks: 50, accountMode: 'preserve' } }) }));
+    .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...receipt, token: undefined, state: 'completed', phase: '恢复完成', progress: 100, result: { email: preview.email, categories: 10, bookmarks: 50, accountMode: 'preserve', sessionPreserved: true } }) }));
   callMock.mockImplementation(api);
   try {
     render(<BackupSettings />); await openRestore(); await userEvent.click(screen.getByRole('button', { name: '检查备份与版本' })); await screen.findByLabelText('验证当前 Linkora 密码');
@@ -119,7 +130,7 @@ it('密码错误保持登录和检查结果，正确重试后通过独立凭证�
     await userEvent.click(screen.getByRole('button', { name: '确认恢复并覆盖' }));
     expect(await screen.findByRole('status')).toHaveTextContent('恢复完成'); expect(savedReceipt()?.id).toBe(receipt.id);
     expect(fetch).toHaveBeenLastCalledWith('/api/v1/backups/jobs/' + receipt.id, expect.objectContaining({ headers: expect.objectContaining({ 'X-Restore-Token': receipt.token }) }));
-    await userEvent.click(screen.getByRole('button', { name: '完成并重新登录' })); await waitFor(() => expect(finishMock).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole('button', { name: '完成' })); await waitFor(() => expect(finishMock).toHaveBeenCalledWith(true));
     expect(savedReceipt()).toBeNull(); expect(expired).not.toHaveBeenCalled();
   } finally { window.removeEventListener('session-expired', expired); vi.unstubAllGlobals(); }
 });

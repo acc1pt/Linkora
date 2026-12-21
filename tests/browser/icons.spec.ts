@@ -106,7 +106,6 @@ test('图标库、上传、恢复自动与批量进度在桌面和移动端正�
     await page.getByRole('button', { name: '关闭弹窗' }).click();
     expect(remoteImages).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-    if (info.project.name.endsWith('mobile')) await page.getByRole('button', { name: '打开分类导航' }).click();
     await page.getByRole('button', { name: '账号菜单', exact: true }).click();
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
     await expect(page.locator('.icon-refresh-notice')).toHaveCount(0);
